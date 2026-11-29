@@ -21,6 +21,7 @@ import {
   FileSpreadsheet,
   Smartphone,
   Download,
+  LogOut,
 } from 'lucide-react';
 import { AppSettings, Customer, ServiceRecord, InventoryItem } from '../types';
 import { DEFAULT_SERVICE_CATEGORIES, APP_VERSION, APP_LATEST_RELEASE_URL, APP_RELEASES_URL } from '../lib/constants';
@@ -56,7 +57,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenSeedDataModal,
   hasSampleData,
 }) => {
-  const { currentUser, isOwner } = useAuth();
+  const { currentUser, isOwner, logOut } = useAuth();
 
   // Local state for editable settings
   const [formData, setFormData] = useState<AppSettings>(settings);
@@ -814,6 +815,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <p className="text-[#FAF8F3]">vishaalchinnan@gmail.com</p>
             <p>Signed-in User UID: {currentUser?.uid || 'guest_owner'}</p>
             <p>Active Session Email: {currentUser?.email || 'Authenticated Owner'}</p>
+            {currentUser && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={logOut}
+                  className="px-4 py-2 bg-[#8B1E1E] hover:bg-[#6E1717] text-[#FAF8F3] font-semibold text-xs rounded shadow-2xs flex items-center gap-2 transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 

@@ -230,19 +230,29 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Authentication State (Sidebar footer displays signed-in user on lg/xl; show compact chip on 2xl) */}
           {currentUser ? (
-            <div className="hidden 2xl:flex items-center gap-2 px-2.5 py-1 bg-[#F4F0E6] border border-[#E5DEC9] rounded text-xs text-[#2D3733] shrink-0">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#165B50]" />
-              <span className="font-medium truncate max-w-[120px]">
-                {currentUser.displayName || 'Owner'}
-              </span>
+            <>
+              <div className="hidden 2xl:flex items-center gap-2 px-2.5 py-1 bg-[#F4F0E6] border border-[#E5DEC9] rounded text-xs text-[#2D3733] shrink-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#165B50]" />
+                <span className="font-medium truncate max-w-[120px]">
+                  {currentUser.displayName || 'Owner'}
+                </span>
+                <button
+                  onClick={logOut}
+                  className="text-[#7A8C84] hover:text-[#8B1E1E] ml-1 transition-colors"
+                  title="Sign Out"
+                >
+                  <LogOut className="w-3 h-3" />
+                </button>
+              </div>
               <button
+                type="button"
                 onClick={logOut}
-                className="text-[#7A8C84] hover:text-[#8B1E1E] ml-1 transition-colors"
-                title="Sign Out"
+                className="2xl:hidden p-1.5 rounded border border-[#DDD6C5] bg-[#FAF8F3] text-[#5C6E67] hover:text-[#8B1E1E] hover:bg-[#F4F0E6] transition-colors shrink-0"
+                title={`Sign Out (${currentUser.email || 'Owner'})`}
               >
-                <LogOut className="w-3 h-3" />
+                <LogOut className="w-3.5 h-3.5" />
               </button>
-            </div>
+            </>
           ) : (
             <button
               onClick={signInWithGoogle}

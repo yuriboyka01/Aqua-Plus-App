@@ -41,6 +41,7 @@ import {
 } from './types';
 import {
   subscribeCustomers,
+  fetchCustomersFromServer,
   subscribeServiceRecords,
   subscribeReminders,
   subscribeMessageAttempts,
@@ -144,7 +145,19 @@ function AquaPlusApp() {
 
     const effectiveOwnerId = BUSINESS_OWNER_ID;
 
-    const unsubCustomers = subscribeCustomers(effectiveOwnerId, setCustomers);
+    const unsubCustomers = subscribeCustomers(effectiveOwnerId, setCustomers, (err) => {
+      showToast('Customer Sync Error', err?.message || 'Could not load customers from Firestore.', 'error');
+    });
+    fetchCustomersFromServer(effectiveOwnerId)
+      .then((serverCustomers) => {
+        if (serverCustomers.length > 0) {
+          setCustomers(serverCustomers);
+        }
+      })
+      .catch((err) => {
+        console.warn('Server customer sync check failed:', err?.message || err);
+        showToast('Customer Sync Error', err?.message || 'Could not sync customers from server.', 'error');
+      });
     const unsubServices = subscribeServiceRecords(effectiveOwnerId, setServiceRecords);
     const unsubReminders = subscribeReminders(effectiveOwnerId, setReminders);
     const unsubMessages = subscribeMessageAttempts(effectiveOwnerId, setMessageAttempts);

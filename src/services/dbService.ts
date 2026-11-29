@@ -8,6 +8,7 @@ import {
   onSnapshot,
   writeBatch,
   getDocs,
+  getDocsFromServer,
   getDoc,
   runTransaction,
   query,
@@ -72,6 +73,20 @@ export function subscribeCustomers(
       if (onError) onError(error);
     }
   );
+}
+
+/**
+ * Forces a fresh fetch of customers directly from Firestore servers (bypassing local cache).
+ */
+export async function fetchCustomersFromServer(ownerId: string): Promise<Customer[]> {
+  if (!ownerId || ownerId === 'guest_owner') return [];
+  const snapshot = await getDocsFromServer(collection(db, 'customers'));
+  const customers: Customer[] = [];
+  snapshot.forEach((docSnap) => {
+    customers.push({ id: docSnap.id, ...docSnap.data() } as Customer);
+  });
+  customers.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return customers;
 }
 
 function withTimeout<T>(
