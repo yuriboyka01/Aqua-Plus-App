@@ -12,6 +12,7 @@ import {
   History,
   Settings,
   ShoppingBag,
+  Users,
 } from 'lucide-react';
 import { formatDisplayDate, getTodayKolkata } from '../utils/dateUtils';
 import { ActiveTab } from './Sidebar';
@@ -151,6 +152,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             title="Toggle search"
           >
             <Search className="w-4 h-4" />
+          </button>
+
+          {/* Mobile Customers Directory Switcher */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('customers')}
+            aria-label="Customers"
+            className={`md:hidden p-2 rounded transition-colors ${
+              activeTab === 'customers'
+                ? 'bg-[#163830] text-[#FAF8F3]'
+                : 'text-[#5C6E67] hover:bg-[#F4F0E6]'
+            }`}
+            title="Customers"
+          >
+            <Users className="w-4 h-4" />
           </button>
 
           {/* Mobile Service History Logbook Switcher */}
