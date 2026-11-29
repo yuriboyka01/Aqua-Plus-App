@@ -1,5 +1,5 @@
 import { auth } from '../lib/firebase';
-import { isHttpProtocol } from '../utils/apiUtils';
+import { isHttpProtocol, isNativeShell } from '../utils/apiUtils';
 import {
   InventoryCategory,
   InventoryScanResult,
@@ -12,7 +12,54 @@ import {
 const API_BASE_URL_STORAGE_KEY = 'aquaplus_api_base_url';
 
 function canUseBackendApi(): boolean {
-  return !!getApiBaseUrl() || (typeof window !== 'undefined' && isHttpProtocol(window.location.protocol));
+  return !!getApiBaseUrl() || (typeof window !== 'undefined' && !isNativeShell() && isHttpProtocol(window.location.protocol));
+}
+
+export function isHtmlPayload(text: string): boolean {
+  const trimmed = text.trimStart().toLowerCase();
+  return trimmed.startsWith('<!doctype') || trimmed.startsWith('<html');
+}
+
+export async function parseApiJsonResponse<T = Record<string, any>>(
+  res: Response,
+  url: string
+): Promise<{ data?: T; htmlError?: string; parseError?: string }> {
+  const text = await res.text();
+  if (isHtmlPayload(text)) {
+    return {
+      htmlError: `Server returned HTML (HTTP ${res.status}). Ensure Backend API URL points to the backend server.`,
+    };
+  }
+  try {
+    const parsed = (text ? JSON.parse(text) : {}) as T;
+    return { data: parsed };
+  } catch {
+    return {
+      parseError: `Invalid JSON response received from server at ${url} (HTTP ${res.status}).`,
+    };
+  }
+}
+
+export async function checkBackendHealth(): Promise<{ ok: boolean; message: string }> {
+  if (!canUseBackendApi()) {
+    return {
+      ok: false,
+      message: 'Backend API URL is required in the Android app. Enter your deployed HTTPS backend URL and tap Save.',
+    };
+  }
+  const url = resolveApiUrl('/api/health');
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    const parsed = await parseApiJsonResponse<{ status?: string; service?: string }>(res, url);
+    if (parsed.htmlError) return { ok: false, message: parsed.htmlError };
+    if (parsed.parseError) return { ok: false, message: parsed.parseError };
+    if (res.ok && parsed.data?.status === 'ok') {
+      return { ok: true, message: `Connected to ${parsed.data.service || 'AquaPlus Service Backend'}.` };
+    }
+    return { ok: false, message: `Backend health check returned HTTP ${res.status}.` };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || `Unable to reach ${url}` };
+  }
 }
 
 export function sanitizeApiBaseUrl(raw: string): string {
@@ -85,16 +132,10 @@ export async function runDailyBatch(): Promise<DailyBatchResponse> {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   });
-  const text = await response.text();
-  if (text.startsWith('<!doctype') || text.startsWith('<!DOCTYPE') || text.startsWith('<html')) {
-    throw new Error(`Backend server unavailable (returned HTML HTTP ${response.status}). Check API URL configuration.`);
-  }
-  let result: any;
-  try {
-    result = text ? JSON.parse(text) : {};
-  } catch {
-    throw new Error(`Invalid response received from server at ${url}`);
-  }
+  const parsed = await parseApiJsonResponse<DailyBatchResponse & { error?: string }>(response, url);
+  if (parsed.htmlError) throw new Error(parsed.htmlError);
+  if (parsed.parseError) throw new Error(parsed.parseError);
+  const result = parsed.data || ({} as DailyBatchResponse & { error?: string });
   if (!response.ok) throw new Error(result.error || `Daily batch failed (HTTP ${response.status}).`);
   return result as DailyBatchResponse;
 }
@@ -118,21 +159,41 @@ export interface IntegrationStatusResponse {
 
 export async function fetchIntegrationStatus(): Promise<IntegrationStatusResponse> {
   // Web deployments use the same-origin API; native shells require an explicit backend URL.
-  if (canUseBackendApi()) {
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      const url = resolveApiUrl('/api/integrations/status');
-      const res = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      const text = await res.text();
-      if (!text.startsWith('<!doctype') && !text.startsWith('<html')) {
-        const data = JSON.parse(text);
-        if (res.ok && data.whatsapp) return data;
-      }
-    } catch {
-      // Keep the unavailable state below; provider credentials remain server-side.
+  if (!canUseBackendApi()) {
+    const missingUrlMessage =
+      'Backend API URL is not configured for this Android app. Enter your deployed HTTPS backend URL below and tap Save API URL.';
+    return {
+      whatsapp: { status: 'error', details: missingUrlMessage },
+      email: { status: 'error', details: missingUrlMessage },
+      gemini: { status: 'error', details: missingUrlMessage },
+    };
+  }
+
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    const url = resolveApiUrl('/api/integrations/status');
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(10_000),
+    });
+    const parsed = await parseApiJsonResponse<IntegrationStatusResponse & { error?: string }>(res, url);
+    if (parsed.htmlError) {
+      return {
+        whatsapp: { status: 'error', details: parsed.htmlError },
+        email: { status: 'error', details: parsed.htmlError },
+        gemini: { status: 'error', details: parsed.htmlError },
+      };
     }
+    if (res.ok && parsed.data?.whatsapp) return parsed.data;
+    if (parsed.data?.error) {
+      return {
+        whatsapp: { status: 'error', details: parsed.data.error },
+        email: { status: 'error', details: parsed.data.error },
+        gemini: { status: 'error', details: parsed.data.error },
+      };
+    }
+  } catch {
+    // Keep the unavailable state below; provider credentials remain server-side.
   }
 
   return {
@@ -169,8 +230,19 @@ export async function testWhatsAppIntegration(phone: string, customerName: strin
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ phone, customerName }),
     });
-    const data = await res.json().catch(() => ({}));
-    return res.ok ? data : { success: false, status: 'failed', error: data.error || `WhatsApp test failed (HTTP ${res.status}).` };
+    const parsed = await parseApiJsonResponse<{ success?: boolean; status?: string; error?: string; providerMessageId?: string }>(res, url);
+    if (parsed.htmlError) return { success: false, status: 'failed', error: parsed.htmlError };
+    if (parsed.parseError) return { success: false, status: 'failed', error: parsed.parseError };
+    const data = parsed.data || {};
+    if (!res.ok || typeof data.success !== 'boolean') {
+      return { success: false, status: 'failed', error: data.error || `WhatsApp test failed (HTTP ${res.status}).` };
+    }
+    return {
+      success: data.success,
+      status: data.status || (data.success ? 'sent' : 'failed'),
+      error: data.error,
+      providerMessageId: data.providerMessageId,
+    };
   } catch (error) {
     return { success: false, status: 'failed', error: error instanceof Error ? error.message : 'Backend WhatsApp test failed.' };
   }
@@ -195,8 +267,19 @@ export async function sendWhatsAppReminder(
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ customerId, reminderId, languageCode }),
     });
-    const result = await response.json().catch(() => ({}));
-    return response.ok ? result : { success: false, status: result.status || 'failed', error: result.error || `Reminder send failed (HTTP ${response.status}).` };
+    const parsed = await parseApiJsonResponse<{ success?: boolean; status?: string; providerMessageId?: string; error?: string }>(response, url);
+    if (parsed.htmlError) return { success: false, status: 'failed', error: parsed.htmlError };
+    if (parsed.parseError) return { success: false, status: 'failed', error: parsed.parseError };
+    const result = parsed.data || {};
+    if (!response.ok || typeof result.success !== 'boolean') {
+      return { success: false, status: result.status || 'failed', error: result.error || `Reminder send failed (HTTP ${response.status}).` };
+    }
+    return {
+      success: result.success,
+      status: result.status || (result.success ? 'accepted' : 'failed'),
+      providerMessageId: result.providerMessageId,
+      error: result.error,
+    };
   } catch (error) {
     return { success: false, status: 'failed', error: error instanceof Error ? error.message : 'Backend reminder dispatch failed.' };
   }
@@ -219,25 +302,18 @@ export async function testEmailIntegration(email: string): Promise<{
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ email }),
     });
-    const text = await res.text();
-    if (text.startsWith('<!doctype') || text.startsWith('<!DOCTYPE') || text.startsWith('<html')) {
-      return {
-        success: false,
-        status: 'failed',
-        error: `Server returned HTML (HTTP ${res.status}). Ensure API Server URL points to the backend server.`,
-      };
+    const parsed = await parseApiJsonResponse<{ success?: boolean; status?: string; error?: string }>(res, url);
+    if (parsed.htmlError) return { success: false, status: 'failed', error: parsed.htmlError };
+    if (parsed.parseError) return { success: false, status: 'failed', error: parsed.parseError };
+    const data = parsed.data || {};
+    if (!res.ok || typeof data.success !== 'boolean') {
+      return { success: false, status: 'failed', error: data.error || `Email test failed (HTTP ${res.status}).` };
     }
-    let data: any;
-    try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      return {
-        success: false,
-        status: 'failed',
-        error: `Failed to parse JSON response from server at ${url}`,
-      };
-    }
-    return data;
+    return {
+      success: data.success,
+      status: data.status || (data.success ? 'sent' : 'failed'),
+      error: data.error,
+    };
   } catch (err: any) {
     return {
       success: false,

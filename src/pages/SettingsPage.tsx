@@ -32,7 +32,9 @@ import {
   testEmailIntegration,
   getApiBaseUrl,
   setApiBaseUrl,
+  checkBackendHealth,
 } from '../services/apiService';
+import { isNativeShell } from '../utils/apiUtils';
 import { fetchLatestRelease, GitHubReleaseInfo } from '../services/releaseService';
 
 interface SettingsPageProps {
@@ -81,8 +83,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [emailTestOutput, setEmailTestOutput] = useState<string | null>(null);
   const [apiBaseUrl, setApiBaseUrlState] = useState(getApiBaseUrl());
   const [apiBaseUrlSaved, setApiBaseUrlSaved] = useState(false);
-  const isNativeShell = typeof window !== 'undefined' && window.location.protocol === 'capacitor:';
-  const apiEndpointMode = apiBaseUrl ? 'Custom backend URL saved' : isNativeShell ? 'Backend URL required' : 'Same-origin API';
+  const [apiHealthNote, setApiHealthNote] = useState<{ ok: boolean; message: string } | null>(null);
+  const nativeShell = isNativeShell();
+  const apiEndpointMode = apiBaseUrl ? 'Custom backend URL saved' : nativeShell ? 'Backend URL required' : 'Same-origin API';
 
   // GitHub Release inspection state
   const [releaseInfo, setReleaseInfo] = useState<GitHubReleaseInfo | null>(null);
@@ -459,7 +462,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               WhatsApp, email, and Gemini Vision AI inventory scan requests are sent through the protected AquaPlus backend. Meta and Resend credentials stay on the server and are never bundled into the web or Android app. Web deployments use the same-origin API. Android builds need the public HTTPS backend URL saved below, or VITE_API_BASE_URL set before building.
             </p>
 
-            <details open={isNativeShell && !apiBaseUrl} className="mt-2 text-[11px] text-[#5C6E67]">
+            <details open={nativeShell || !!apiBaseUrl} className="mt-2 text-[11px] text-[#5C6E67]">
               <summary className="cursor-pointer hover:text-[#163830] font-semibold flex items-center gap-1">
                 <Server className="w-3 h-3" />
                 <span>Backend API URL (required for Android unless configured at build time)</span>
@@ -472,17 +475,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <input
                     type="url"
                     value={apiBaseUrl}
-                    onChange={(e) => setApiBaseUrlState(e.target.value)}
+                    onChange={(e) => {
+                      setApiBaseUrlState(e.target.value);
+                      setApiHealthNote(null);
+                    }}
                     placeholder="https://your-aquaplus-backend.run.app"
                     className="w-full px-3 py-1.5 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data text-[#1B2421]"
                   />
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setApiBaseUrl(apiBaseUrl);
                       setApiBaseUrlState(getApiBaseUrl());
                       setApiBaseUrlSaved(true);
                       setTimeout(() => setApiBaseUrlSaved(false), 2500);
+                      const health = await checkBackendHealth();
+                      setApiHealthNote(health);
                       loadIntegrationStatus();
                       checkReleaseStatus();
                     }}
@@ -492,6 +500,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <span>{apiBaseUrlSaved ? 'Saved' : 'Save API URL'}</span>
                   </button>
                 </div>
+                {apiHealthNote && (
+                  <p className={`text-[11px] font-mono-data px-2.5 py-1.5 rounded border ${
+                    apiHealthNote.ok
+                      ? 'bg-[#FAF8F3] border-[#C6EAD8] text-[#163830]'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}>
+                    {apiHealthNote.message}
+                  </p>
+                )}
               </div>
             </details>
           </div>

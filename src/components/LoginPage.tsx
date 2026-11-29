@@ -13,16 +13,21 @@ import {
   Package,
   ArrowRight,
   Mail,
+  RefreshCw,
 } from 'lucide-react';
 
 interface LoginPageProps {
   currentUser: { email?: string | null; displayName?: string | null } | null;
+  isAllowlisted?: boolean;
+  isEmailUnverified?: boolean;
   authLoading: boolean;
   authError: string | null;
   onClearAuthError: () => void;
   onSignInWithEmail: (email: string, password: string) => Promise<void>;
   onSignInWithGoogle: () => Promise<void>;
   onSendPasswordReset: (email: string) => Promise<boolean>;
+  onSendVerificationEmail?: () => Promise<boolean>;
+  onRefreshAuthUser?: () => Promise<boolean>;
   onLogOut: () => Promise<void>;
 }
 
@@ -34,12 +39,16 @@ const OWNER_ACCOUNTS = [
 
 export const LoginPage: React.FC<LoginPageProps> = ({
   currentUser,
+  isAllowlisted = false,
+  isEmailUnverified = false,
   authLoading,
   authError,
   onClearAuthError,
   onSignInWithEmail,
   onSignInWithGoogle,
   onSendPasswordReset,
+  onSendVerificationEmail,
+  onRefreshAuthUser,
   onLogOut,
 }) => {
   const [loginEmail, setLoginEmail] = useState(OWNER_ACCOUNTS[0].email);
@@ -47,6 +56,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [submittingPassword, setSubmittingPassword] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
+  const [sendingVerification, setSendingVerification] = useState(false);
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [verificationPendingNote, setVerificationPendingNote] = useState(false);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +80,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     const success = await onSendPasswordReset(loginEmail.trim());
     if (success) {
       setResetSent(true);
+    }
+  };
+
+  const handleSendVerification = async () => {
+    if (!onSendVerificationEmail) return;
+    onClearAuthError();
+    setVerificationPendingNote(false);
+    setSendingVerification(true);
+    try {
+      const sent = await onSendVerificationEmail();
+      if (sent) setVerificationSent(true);
+    } finally {
+      setSendingVerification(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!onRefreshAuthUser) return;
+    onClearAuthError();
+    setVerificationPendingNote(false);
+    setCheckingVerification(true);
+    try {
+      const verified = await onRefreshAuthUser();
+      if (!verified) setVerificationPendingNote(true);
+    } finally {
+      setCheckingVerification(false);
     }
   };
 
@@ -179,11 +218,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           <div className="bg-white border border-[#E5DEC9] rounded-2xl p-6 sm:p-8 shadow-[0_12px_36px_-18px_rgba(12,35,31,0.18)] space-y-6">
             <div className="space-y-1.5">
               <h2 className="font-editorial text-2xl font-bold text-[#0C231F] tracking-tight">
-                {currentUser ? 'Account not authorized' : 'Welcome back'}
+                {currentUser
+                  ? isEmailUnverified
+                    ? 'Verify your business email'
+                    : 'Account not authorized'
+                  : 'Welcome back'}
               </h2>
               <p className="text-xs text-[#5C6E67] leading-relaxed">
                 {currentUser
-                  ? 'This Google account is not on the Aqua Plus business allowlist. Sign out and switch to an authorized owner account.'
+                  ? isEmailUnverified
+                    ? 'This email is on the Aqua Plus business allowlist, but Firebase requires email verification before accessing customer records and backend APIs.'
+                    : 'This account is not on the Aqua Plus business allowlist. Sign out and switch to an authorized owner account.'
                   : 'Sign in with an authorized Aqua Plus business account to access customer records, reminders, and inventory.'}
               </p>
             </div>
@@ -217,7 +262,69 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <div className="font-mono-data font-semibold text-[#1B2421] mt-0.5 truncate">
                     {currentUser.email || 'Unknown user'}
                   </div>
+                  {isAllowlisted && isEmailUnverified && (
+                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2">
+                      Allowlisted owner account · Email not verified yet
+                    </div>
+                  )}
                 </div>
+
+                {isEmailUnverified && (
+                  <>
+                    {verificationSent && (
+                      <div
+                        role="status"
+                        className="p-3 bg-[#EBF7F2] border border-[#C6EAD8] rounded-xl text-[#163830] text-xs flex items-start gap-2"
+                      >
+                        <CheckCircle2 className="w-4 h-4 text-[#165B50] shrink-0 mt-0.5" />
+                        <span>
+                          Verification email sent to <strong className="font-mono-data">{currentUser.email}</strong>. Open the link in your inbox (check Spam too), then tap <strong>I&apos;ve Verified — Continue</strong>.
+                        </span>
+                      </div>
+                    )}
+
+                    {verificationPendingNote && (
+                      <div
+                        role="status"
+                        className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs"
+                      >
+                        Email is still showing as unverified. Open the verification link in your inbox first, or sign in with Google using this Gmail address.
+                      </div>
+                    )}
+
+                    <div className="space-y-2.5">
+                      <button
+                        type="button"
+                        onClick={handleSendVerification}
+                        disabled={sendingVerification || authLoading}
+                        className="w-full py-3 px-4 bg-[#0C231F] hover:bg-[#163830] text-[#FAF8F3] font-bold text-sm rounded-xl shadow-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      >
+                        <Mail className="w-4 h-4 text-[#7EE787]" />
+                        <span>{sendingVerification ? 'Sending Verification Link...' : 'Send Verification Email'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleRefreshVerification}
+                        disabled={checkingVerification || authLoading}
+                        className="w-full py-2.5 px-4 bg-[#EBF7F2] hover:bg-[#D8EFE5] text-[#163830] border border-[#C6EAD8] font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${checkingVerification ? 'animate-spin' : ''}`} />
+                        <span>{checkingVerification ? 'Checking Verification...' : "I've Verified — Continue"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onSignInWithGoogle}
+                        disabled={authLoading}
+                        className="w-full py-2.5 px-4 bg-white hover:bg-[#FAF8F3] text-[#1B2421] border border-[#DDD6C5] font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      >
+                        <span>Sign in with Google instead</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={onLogOut}

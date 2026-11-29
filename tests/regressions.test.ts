@@ -4,7 +4,8 @@ import { createHmac } from 'node:crypto';
 import { evaluateReminderEligibility, generateIdempotencyKey, shouldSupersedeReminder } from '../src/utils/businessLogic.ts';
 import { runAllBusinessLogicTests } from '../src/utils/testRunner.ts';
 import { getTodayKolkata } from '../src/utils/dateUtils.ts';
-import { isHttpProtocol } from '../src/utils/apiUtils.ts';
+import { isHttpProtocol, isNativeShellLocation, isAllowedOrigin } from '../src/utils/apiUtils.ts';
+import { isAllowlistedOwnerEmail } from '../src/lib/constants.ts';
 import { executeScheduledDailyBatch } from '../src/server/schedulerAdapter.ts';
 import { parseMetaPayload, processMetaWebhook, verifyMetaChallenge, verifyMetaSignature } from '../src/server/metaWebhook.ts';
 import { getWhatsAppIntegrationStatus, sendWhatsAppTemplateMessage } from '../src/server/whatsappAdapter.ts';
@@ -35,6 +36,8 @@ import {
   scanInventoryImage,
   InventoryScanError,
   isQuotaExceededError,
+  isHtmlPayload,
+  parseApiJsonResponse,
 } from '../src/services/apiService.ts';
 import {
   normalizeVersion,
@@ -737,4 +740,45 @@ test('visionUtils pure client-safe normalization handles null, invalid categorie
   assert.equal(normalized.items[0].quantity, 1);
   assert.equal(normalized.items[0].unitCost, undefined);
   assert.equal(normalized.items[0].sellingPrice, 120.46);
+});
+
+test('isNativeShellLocation distinguishes Capacitor Android https://localhost from web origins', () => {
+  assert.equal(isNativeShellLocation({ protocol: 'https:', hostname: 'localhost', port: '' }), true);
+  assert.equal(isNativeShellLocation({ protocol: 'capacitor:', hostname: 'localhost', port: '' }), true);
+  assert.equal(isNativeShellLocation({ protocol: 'file:', hostname: '', port: '' }), true);
+  assert.equal(isNativeShellLocation({ protocol: 'http:', hostname: 'localhost', port: '3000', isNativePlatform: true }), true);
+  assert.equal(isNativeShellLocation({ protocol: 'http:', hostname: 'localhost', port: '3000', isNativePlatform: false }), false);
+  assert.equal(isNativeShellLocation({ protocol: 'https:', hostname: 'aquaplus-service.run.app', port: '', isNativePlatform: false }), false);
+});
+
+test('isAllowedOrigin permits Capacitor Android and iOS origins', () => {
+  assert.equal(isAllowedOrigin('https://localhost'), true);
+  assert.equal(isAllowedOrigin('http://localhost'), true);
+  assert.equal(isAllowedOrigin('capacitor://localhost'), true);
+  assert.equal(isAllowedOrigin('https://evil.example.com'), false);
+});
+
+test('parseApiJsonResponse flags HTML HTTP 200 fallback pages instead of returning empty objects', async () => {
+  assert.equal(isHtmlPayload('<!doctype html><html><body>SPA</body></html>'), true);
+  assert.equal(isHtmlPayload('  <HTML><head></head></HTML>'), true);
+  assert.equal(isHtmlPayload('{"success":true}'), false);
+
+  const htmlRes = new Response('<!doctype html><html><body>App Shell</body></html>', { status: 200 });
+  const parsedHtml = await parseApiJsonResponse(htmlRes, '/api/whatsapp/test');
+  assert.match(parsedHtml.htmlError || '', /Server returned HTML \(HTTP 200\)/);
+  assert.equal(parsedHtml.data, undefined);
+
+  const jsonRes = new Response('{"success":true,"providerMessageId":"wamid.123"}', { status: 200 });
+  const parsedJson = await parseApiJsonResponse<{ success: boolean; providerMessageId: string }>(jsonRes, '/api/whatsapp/test');
+  assert.equal(parsedJson.htmlError, undefined);
+  assert.equal(parsedJson.data?.success, true);
+  assert.equal(parsedJson.data?.providerMessageId, 'wamid.123');
+});
+
+test('isAllowlistedOwnerEmail matches all configured owner accounts case-insensitively', () => {
+  assert.equal(isAllowlistedOwnerEmail('nisanth.t9c@gmail.com'), true);
+  assert.equal(isAllowlistedOwnerEmail('aquaplusrosales@gmail.com'), true);
+  assert.equal(isAllowlistedOwnerEmail('  VishaalChinnan@gmail.com '), true);
+  assert.equal(isAllowlistedOwnerEmail('random@gmail.com'), false);
+  assert.equal(isAllowlistedOwnerEmail(null), false);
 });

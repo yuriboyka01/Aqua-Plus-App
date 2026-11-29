@@ -6,18 +6,26 @@ import {
   signInWithRedirect,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   getRedirectResult,
   signOut,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
+import { AUTHORIZED_OWNER_EMAILS, isAllowlistedOwnerEmail } from '../lib/constants';
+
+export { AUTHORIZED_OWNER_EMAILS, isAllowlistedOwnerEmail };
 
 interface AuthContextType {
   currentUser: User | null;
   loading: boolean;
   isOwner: boolean;
+  isAllowlisted: boolean;
+  isEmailUnverified: boolean;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<boolean>;
+  sendVerificationEmail: () => Promise<boolean>;
+  refreshAuthUser: () => Promise<boolean>;
   logOut: () => Promise<void>;
   authError: string | null;
   clearAuthError: () => void;
@@ -25,17 +33,11 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Authorized owner emails for Aqua Plus RO Tech.
-const AUTHORIZED_OWNER_EMAILS = [
-  'nisanth.t9c@gmail.com',
-  'aquaplusrosales@gmail.com',
-  'vishaalchinnan@gmail.com',
-];
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [, setRefreshTick] = useState(0);
 
   useEffect(() => {
     // Check if coming back from a mobile redirect sign-in
@@ -124,6 +126,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const sendVerificationEmail = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      setAuthError(null);
+      await sendEmailVerification(auth.currentUser);
+      return true;
+    } catch (err: any) {
+      console.error('Send verification email error:', err);
+      setAuthError(err?.message || 'Failed to send verification email');
+      return false;
+    }
+  };
+
+  const refreshAuthUser = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      setAuthError(null);
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      setCurrentUser(auth.currentUser);
+      setRefreshTick((tick) => tick + 1);
+      return !!auth.currentUser.emailVerified;
+    } catch (err: any) {
+      console.error('Refresh auth user error:', err);
+      setAuthError(err?.message || 'Failed to refresh account verification status');
+      return false;
+    }
+  };
+
   const logOut = async () => {
     try {
       await signOut(auth);
@@ -135,17 +166,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearAuthError = () => setAuthError(null);
 
   // Allowlist check for Aqua Plus authorized owner accounts.
-  const isOwner = !!currentUser && currentUser.emailVerified &&
-    AUTHORIZED_OWNER_EMAILS.includes(currentUser.email?.toLowerCase() || '');
+  const isAllowlisted = !!currentUser && isAllowlistedOwnerEmail(currentUser.email);
+  const isEmailUnverified = isAllowlisted && !currentUser?.emailVerified;
+  const isOwner = isAllowlisted && !!currentUser?.emailVerified;
   return (
     <AuthContext.Provider
       value={{
         currentUser,
         loading,
         isOwner,
+        isAllowlisted,
+        isEmailUnverified,
         signInWithGoogle,
         signInWithEmail,
         sendPasswordReset,
+        sendVerificationEmail,
+        refreshAuthUser,
         logOut,
         authError,
         clearAuthError,

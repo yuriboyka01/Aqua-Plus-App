@@ -82,6 +82,10 @@ function AquaPlusApp() {
     sendPasswordReset,
     logOut,
     isOwner,
+    isAllowlisted,
+    isEmailUnverified,
+    sendVerificationEmail,
+    refreshAuthUser,
     authError,
     clearAuthError,
   } = useAuth();
@@ -288,12 +292,16 @@ function AquaPlusApp() {
     return (
       <LoginPage
         currentUser={currentUser}
+        isAllowlisted={isAllowlisted}
+        isEmailUnverified={isEmailUnverified}
         authLoading={authLoading}
         authError={authError}
         onClearAuthError={clearAuthError}
         onSignInWithEmail={signInWithEmail}
         onSignInWithGoogle={signInWithGoogle}
         onSendPasswordReset={sendPasswordReset}
+        onSendVerificationEmail={sendVerificationEmail}
+        onRefreshAuthUser={refreshAuthUser}
         onLogOut={logOut}
       />
     );

@@ -12,6 +12,17 @@ export const GITHUB_API_LATEST_RELEASE = `https://api.github.com/repos/${APP_REP
 // Stable tenant key shared by the authorized Aqua Plus business accounts.
 export const BUSINESS_OWNER_ID = 'aquaplus-business';
 
+export const AUTHORIZED_OWNER_EMAILS = [
+  'nisanth.t9c@gmail.com',
+  'aquaplusrosales@gmail.com',
+  'vishaalchinnan@gmail.com',
+] as const;
+
+export function isAllowlistedOwnerEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return AUTHORIZED_OWNER_EMAILS.includes(email.trim().toLowerCase() as (typeof AUTHORIZED_OWNER_EMAILS)[number]);
+}
+
 export const BUSINESS_CONFIG = {
   businessName: 'Aqua Plus RO Tech',
   location: 'Madurai, Tamil Nadu, India',
