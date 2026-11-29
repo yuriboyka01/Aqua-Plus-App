@@ -85,6 +85,24 @@ function withTimeout<T>(
   ]);
 }
 
+/**
+ * Awaits a non-transactional Firestore write (setDoc/updateDoc/deleteDoc).
+ * When the device is offline, Firestore's persistentLocalCache has already queued
+ * the mutation in IndexedDB for automatic sync once connectivity returns, so we
+ * resolve immediately instead of blocking for 12s and throwing a timeout error.
+ */
+function awaitWrite(
+  promise: Promise<void>,
+  ms = 12000,
+  errorMsg = 'Database operation timed out. Please check your network connection or sign in again.'
+): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    promise.catch((err) => console.warn('Queued offline write failed on sync:', err));
+    return Promise.resolve();
+  }
+  return withTimeout(promise, ms, errorMsg);
+}
+
 export async function addCustomer(
   data: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>,
   ownerId: string
@@ -102,7 +120,7 @@ export async function addCustomer(
   };
 
   try {
-    await withTimeout(setDoc(doc(db, path, docId), newCustomer));
+    await awaitWrite(setDoc(doc(db, path, docId), newCustomer));
     recordAuditEvent(
       'CUSTOMER_CREATED',
       `Registered customer ${newCustomer.fullName} (${newCustomer.primaryPhone}) in ${newCustomer.locality}`,
@@ -126,7 +144,7 @@ export async function updateCustomer(
   const nowIso = new Date().toISOString();
 
   try {
-    await withTimeout(
+    await awaitWrite(
       updateDoc(doc(db, path, customerId), {
         ...updates,
         updatedAt: nowIso,
@@ -713,7 +731,7 @@ export async function addInventoryItem(
   }
 
   try {
-    await withTimeout(setDoc(docRef, newItem));
+    await awaitWrite(setDoc(docRef, newItem));
     recordAuditEvent(
       'INVENTORY_ITEM_CREATED',
       `Registered spare part "${newItem.name}" (${newItem.category}) with initial quantity of ${newItem.quantity} (unit cost: ₹${newItem.unitCost}, selling: ₹${newItem.sellingPrice})`,
@@ -765,7 +783,7 @@ export async function updateInventoryItem(
   }
 
   try {
-    await withTimeout(
+    await awaitWrite(
       updateDoc(doc(db, path, itemId), {
         ...sanitized,
         updatedAt: nowIso,
@@ -848,7 +866,7 @@ export async function deleteInventoryItem(
   const fullPath = `${path}/${itemId}`;
 
   try {
-    await withTimeout(deleteDoc(doc(db, path, itemId)));
+    await awaitWrite(deleteDoc(doc(db, path, itemId)));
     recordAuditEvent(
       'INVENTORY_ITEM_DELETED',
       `Deleted inventory spare part record ${itemId}`,
@@ -1066,7 +1084,7 @@ export async function updateWholesaleSalePaymentStatus(
   const nowIso = new Date().toISOString();
 
   try {
-    await withTimeout(
+    await awaitWrite(
       updateDoc(doc(db, path, saleId), {
         paymentStatus,
         updatedAt: nowIso,

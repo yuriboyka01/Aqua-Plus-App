@@ -1,15 +1,39 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDocFromServer,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 // Keep optional record properties out of Firestore instead of sending undefined values.
+// Enable IndexedDB offline persistence in browser/WebView environments so writes made
+// offline are preserved across app restarts and automatically sync when online.
 // Vite hot reload may reuse an already initialized instance, so fall back to that instance.
+const hasIndexedDb = typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+
 let firestore;
 try {
-  firestore = initializeFirestore(app, { ignoreUndefinedProperties: true }, firebaseConfig.firestoreDatabaseId);
+  firestore = initializeFirestore(
+    app,
+    {
+      ignoreUndefinedProperties: true,
+      ...(hasIndexedDb
+        ? {
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+          }
+        : {}),
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
 } catch (error) {
   if (!(error instanceof Error) || !error.message.includes('already been initialized')) throw error;
   firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
