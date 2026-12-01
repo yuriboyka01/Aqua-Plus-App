@@ -337,7 +337,7 @@ function AquaPlusApp() {
       <div
         className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
           sidebarCollapsed ? 'md:pl-20' : 'md:pl-64'
-        } pb-16 md:pb-6`}
+        } pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-6`}
       >
         {/* Navbar */}
         <Navbar
@@ -388,7 +388,7 @@ function AquaPlusApp() {
               inventory={inventory}
               setActiveTab={setActiveTab}
               onOpenAddCustomer={handleOpenAddCustomer}
-              onOpenRecordService={() => handleOpenRecordService()}
+              onOpenRecordService={handleOpenRecordService}
               onOpenCustomerDetail={(cust) => setSelectedCustomerForDetail(cust)}
               onTriggerDailyBatch={handleTriggerDailyBatch}
               batchRunning={batchRunning}
@@ -531,7 +531,6 @@ function AquaPlusApp() {
       <MobileNav
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onOpenAddCustomer={handleOpenAddCustomer}
         onOpenRecordService={() => handleOpenRecordService()}
         pendingCount={dueTodayCount + overdueCount}
         lowStockCount={inventoryLowStockCount}

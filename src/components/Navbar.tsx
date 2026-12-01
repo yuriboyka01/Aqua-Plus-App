@@ -12,7 +12,8 @@ import {
   History,
   Settings,
   ShoppingBag,
-  Users,
+  Menu,
+  ClipboardList,
 } from 'lucide-react';
 import { formatDisplayDate, getTodayKolkata } from '../utils/dateUtils';
 import { ActiveTab } from './Sidebar';
@@ -42,8 +43,33 @@ export const Navbar: React.FC<NavbarProps> = ({
   const todayStr = getTodayKolkata();
   const { currentUser, signInWithGoogle, logOut } = useAuth();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Close mobile More menu on outside tap or Escape
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        mobileMenuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   // Global Ctrl+K / Cmd+K search shortcut
   useEffect(() => {
@@ -154,59 +180,45 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Search className="w-4 h-4" />
           </button>
 
-          {/* Mobile Customers Directory Switcher */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('customers')}
-            aria-label="Customers"
-            className={`md:hidden p-2 rounded transition-colors ${
-              activeTab === 'customers'
-                ? 'bg-[#163830] text-[#FAF8F3]'
-                : 'text-[#5C6E67] hover:bg-[#F4F0E6]'
-            }`}
-            title="Customers"
-          >
-            <Users className="w-4 h-4" />
-          </button>
-
-          {/* Mobile Service History Logbook Switcher */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('service_history')}
-            className={`sm:hidden p-2 rounded transition-colors ${
-              activeTab === 'service_history'
-                ? 'bg-[#163830] text-[#FAF8F3]'
-                : 'text-[#5C6E67] hover:bg-[#F4F0E6]'
-            }`}
-            title="Service History Logbook"
-          >
-            <History className="w-4 h-4" />
-          </button>
-
-          {/* Mobile Settings Switcher */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            aria-label="Settings"
-            className={`sm:hidden p-2 rounded transition-colors ${
-              activeTab === 'settings'
-                ? 'bg-[#163830] text-[#FAF8F3]'
-                : 'text-[#5C6E67] hover:bg-[#F4F0E6]'
-            }`}
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          {/* Mobile Quick Add Customer */}
-          <button
-            type="button"
-            onClick={onOpenAddCustomer}
-            className="sm:hidden p-2 rounded text-[#163830] bg-[#F4F0E6] border border-[#DDD6C5] hover:bg-[#EDE7DA] transition-colors"
-            title="Add Customer"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+          <div ref={mobileMenuRef} className="relative md:hidden">
+            <button
+              ref={mobileMenuButtonRef}
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-[#163830] hover:bg-[#F4F0E6]"
+            >
+              <Menu aria-hidden="true" className="size-4" /> More
+            </button>
+            {mobileMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-30 mt-1 w-48 rounded-xl border border-[#DDD6C5] bg-[#FAF8F3] p-1.5 shadow-lg"
+              >
+                {([
+                  { tab: 'wholesale_sales', label: 'Wholesale sales', icon: ShoppingBag },
+                  { tab: 'service_history', label: 'Service history', icon: History },
+                  { tab: 'daily_reports', label: 'Daily reports', icon: ClipboardList },
+                  { tab: 'settings', label: 'Settings', icon: Settings },
+                ] as const).map(({ tab, label, icon: Icon }) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="menuitem"
+                    aria-current={activeTab === tab ? 'page' : undefined}
+                    onClick={() => {
+                      setActiveTab(tab);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm font-medium text-[#163830] hover:bg-[#F4F0E6] aria-[current=page]:bg-[#EBF7F2]"
+                  >
+                    <Icon aria-hidden="true" className="size-4" /> {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Date Display (Unboxed Editorial Typography) */}
           <div className="hidden lg:flex items-center gap-2 text-xs text-[#2D3733] whitespace-nowrap shrink-0">
@@ -291,7 +303,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Primary Action: Record Service (hidden on <640px where MobileNav has the centered Record FAB) */}
           <button
             onClick={onOpenRecordService}
-            className="hidden sm:inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] text-xs font-bold rounded shadow-sm whitespace-nowrap shrink-0 transition-all active:scale-98"
+            className="hidden md:inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] text-xs font-bold rounded shadow-sm whitespace-nowrap shrink-0 transition-all active:scale-98"
           >
             <Wrench className="w-3.5 h-3.5 text-[#7EE787] shrink-0" />
             <span>Record Service</span>

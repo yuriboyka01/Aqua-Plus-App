@@ -27,6 +27,7 @@ import {
   getDaysUntilDate,
 } from '../utils/dateUtils';
 import { ActiveTab } from '../components/Sidebar';
+import { MobileToday } from '../components/MobileToday';
 
 interface DashboardPageProps {
   customers: Customer[];
@@ -101,7 +102,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   }
 
   return (
-    <div className="space-y-8 max-w-7xl">
+    <>
+    <MobileToday
+      today={today}
+      overdue={[...overdueReminders].sort((a, b) => a.reminderDate.localeCompare(b.reminderDate))}
+      due={dueTodayReminders}
+      completed={todayCompleted}
+      customers={customerMap}
+      onOpenCustomer={onOpenCustomerDetail}
+      onLogVisit={onOpenRecordService}
+      onOpenQueue={() => setActiveTab('reminders')}
+    />
+    <div className="hidden space-y-8 max-w-7xl md:block">
       {/* SECTION A: Strong Editorial Welcome & Daily Operational Post */}
       <section className="bg-[#0C231F] text-[#FAF8F3] rounded-2xl p-6 lg:p-8 shadow-sm border border-[#1A3D35] relative overflow-hidden">
         {/* Subtle decorative ripple lines */}
@@ -664,5 +676,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </section>
       </div>
     </div>
+    </>
   );
 };

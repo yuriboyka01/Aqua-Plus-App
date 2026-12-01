@@ -1,11 +1,10 @@
 import React from 'react';
-import { LayoutDashboard, Wrench, BellRing, ShoppingBag, Package } from 'lucide-react';
+import { CalendarDays, Wrench, BellRing, Users, Package } from 'lucide-react';
 import { ActiveTab } from './Sidebar';
 
 interface MobileNavProps {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
-  onOpenAddCustomer: () => void;
   onOpenRecordService: () => void;
   pendingCount: number;
   lowStockCount?: number;
@@ -19,7 +18,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   lowStockCount = 0,
 }) => {
   const navBtnClass = (isActive: boolean) =>
-    `relative flex-1 flex flex-col items-center justify-center py-1.5 px-1 min-h-12 rounded-xl transition-all ${
+    `relative flex-1 flex flex-col items-center justify-center py-1.5 px-0.5 min-h-12 rounded-xl transition-all ${
       isActive
         ? 'text-[#7EE787] font-semibold bg-[#174238]/70'
         : 'text-[#86AB9F] hover:text-[#FAF8F3]'
@@ -36,8 +35,27 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         aria-current={activeTab === 'dashboard' ? 'page' : undefined}
         className={navBtnClass(activeTab === 'dashboard')}
       >
-        <LayoutDashboard className="w-4 h-4" />
-        <span className="text-[10px] mt-1 leading-none">Home</span>
+        <CalendarDays className="size-4" />
+        <span className="mt-1 text-[11px] leading-none">Today</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setActiveTab('customers')}
+        aria-current={activeTab === 'customers' ? 'page' : undefined}
+        className={navBtnClass(activeTab === 'customers')}
+      >
+        <Users className="size-4" />
+        <span className="mt-1 text-[11px] leading-none">Customers</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onOpenRecordService}
+        className="flex min-h-12 flex-1 flex-col items-center justify-center rounded-xl bg-[#A34F00] px-0.5 py-1.5 font-bold text-[#FAF8F3] hover:bg-[#903E00]"
+      >
+        <Wrench className="size-4" />
+        <span className="mt-1 whitespace-nowrap text-[11px] leading-none">Log visit</span>
       </button>
 
       <button
@@ -46,36 +64,13 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         aria-current={activeTab === 'inventory' ? 'page' : undefined}
         className={navBtnClass(activeTab === 'inventory')}
       >
-        <Package className="w-4 h-4" />
+        <Package className="size-4" />
         {lowStockCount > 0 && (
-          <span className="absolute top-1 right-2.5 min-w-[14px] h-3.5 px-1 rounded-full bg-[#F6D285] text-[#0C231F] font-mono-data text-[9px] font-bold flex items-center justify-center">
+          <span className="absolute top-1 right-2 min-w-[14px] h-3.5 px-1 rounded-full bg-[#F6D285] text-[#0C231F] font-mono-data text-[9px] font-bold flex items-center justify-center">
             {lowStockCount > 9 ? '9+' : lowStockCount}
           </span>
         )}
-        <span className="text-[10px] mt-1 leading-none">Stock</span>
-      </button>
-
-      {/* Floating Center Service Recorder with Tactile Amber Accent */}
-      <div className="px-1 shrink-0">
-        <button
-          type="button"
-          onClick={onOpenRecordService}
-          aria-label="Record service visit"
-          className="flex items-center justify-center -mt-6 bg-[#C25E00] hover:bg-[#A34F00] text-[#FAF8F3] w-13 h-13 rounded-full shadow-lg border-2 border-[#FAF8F3] active:scale-95 transition-transform"
-          title="Record Completed Service Visit"
-        >
-          <Wrench className="w-5 h-5" />
-        </button>
-      </div>
-
-      <button
-        type="button"
-        onClick={() => setActiveTab('wholesale_sales')}
-        aria-current={activeTab === 'wholesale_sales' ? 'page' : undefined}
-        className={navBtnClass(activeTab === 'wholesale_sales')}
-      >
-        <ShoppingBag className="w-4 h-4" />
-        <span className="text-[10px] mt-1 leading-none">Wholesale</span>
+        <span className="mt-1 text-[11px] leading-none">Stock</span>
       </button>
 
       <button
@@ -90,7 +85,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
             {pendingCount > 9 ? '9+' : pendingCount}
           </span>
         )}
-        <span className="text-[10px] mt-1 leading-none">Queue</span>
+        <span className="mt-1 text-[11px] leading-none">Queue</span>
       </button>
     </nav>
   );

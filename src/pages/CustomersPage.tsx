@@ -61,7 +61,10 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     let list = customers.filter((c) => {
       if (statusFilter !== 'all' && c.status !== statusFilter) return false;
       if (localityFilter !== 'all' && c.locality !== localityFilter) return false;
-      if (brandFilter !== 'all' && c.purifierBrand !== brandFilter) return false;
+      if (brandFilter !== 'all') {
+        const brandKey = brandFilter.split(' ')[0].toLowerCase();
+        if (!(c.purifierBrand || '').toLowerCase().includes(brandKey)) return false;
+      }
 
       if (search.trim()) {
         const q = search.toLowerCase();

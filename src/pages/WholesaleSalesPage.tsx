@@ -70,6 +70,14 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const formErrorRef = React.useRef<HTMLDivElement>(null);
+  const technicianInputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (formError) {
+      formErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [formError]);
   const [lastResult, setLastResult] = useState<{
     billNumber: string;
     technicianName: string;
@@ -286,10 +294,11 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
 
     if (!technicianName.trim()) {
       setFormError('Enter the technician or buyer name.');
+      technicianInputRef.current?.focus();
       return;
     }
     if (resolvedDraftItems.length === 0) {
-      setFormError('Tap at least one spare part from the list to add to this bill.');
+      setFormError('Tap at least one spare part from the catalog to add to this bill.');
       return;
     }
 
@@ -595,6 +604,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
         {/* RIGHT: Quick Sale Bill Form */}
         <form
           onSubmit={handleSubmitSale}
+          noValidate
           className="lg:col-span-5 bg-white border border-[#E5DEC9] rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs"
         >
           <div className="flex items-center justify-between">
@@ -618,7 +628,11 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
           </div>
 
           {formError && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2">
+            <div
+              ref={formErrorRef}
+              role="alert"
+              className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2"
+            >
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <span>{formError}</span>
             </div>
@@ -633,10 +647,13 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
               <div className="relative">
                 <User className="w-4 h-4 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  ref={technicianInputRef}
                   type="text"
-                  required
                   value={technicianName}
-                  onChange={(e) => setTechnicianName(e.target.value)}
+                  onChange={(e) => {
+                    setTechnicianName(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="e.g. Karthik, Mani RO Tech..."
                   className="w-full pl-9 pr-3 py-2.5 text-sm bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl focus:outline-none focus:border-[#0C231F]"
                 />
@@ -704,7 +721,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
 
             {resolvedDraftItems.length === 0 ? (
               <div className="p-5 text-center text-xs text-[#5C6E67] bg-[#FAF8F3] rounded-xl border border-dashed border-[#DDD6C5]">
-                Tap parts on the left to add them to this bill.
+                Tap parts in the catalog to add them to this bill.
               </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -855,11 +872,19 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
             />
           </div>
 
+          {formError && (
+            <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              {formError}
+            </p>
+          )}
+
           {/* Submit */}
           <button
             type="submit"
-            disabled={submitting || resolvedDraftItems.length === 0}
-            className="w-full py-3 px-4 bg-[#0C231F] hover:bg-[#163830] disabled:opacity-45 text-[#FAF8F3] text-sm font-bold rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+            disabled={submitting}
+            className={`w-full py-3 px-4 bg-[#0C231F] hover:bg-[#163830] disabled:opacity-45 text-[#FAF8F3] text-sm font-bold rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99] ${
+              resolvedDraftItems.length === 0 ? 'opacity-75' : ''
+            }`}
           >
             <Sparkles className="w-4 h-4 text-[#7EE787]" />
             <span>

@@ -51,9 +51,9 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#0C231F]/60 backdrop-blur-xs">
-      <div className="w-full max-w-2xl bg-[#FAF8F3] h-full shadow-2xl flex flex-col border-l border-[#DDD6C5] animate-in slide-in-from-right duration-200">
+      <div role="dialog" aria-modal="true" aria-labelledby="customer-detail-title" className="w-full max-w-2xl bg-[#FAF8F3] h-full shadow-2xl flex flex-col border-l border-[#DDD6C5] animate-in slide-in-from-right duration-200">
         {/* Drawer Header (Deep Bottle Green) */}
-        <div className="p-6 bg-[#0C231F] text-[#FAF8F3] shrink-0 border-b border-[#1C3E37]">
+        <div className="p-4 sm:p-6 bg-[#0C231F] text-[#FAF8F3] shrink-0 border-b border-[#1C3E37]">
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 text-xs text-[#86AB9F]">
@@ -75,7 +75,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                   </>
                 )}
               </div>
-              <h2 className="font-editorial text-2xl font-bold text-[#FAF8F3] mt-1 tracking-tight">
+              <h2 id="customer-detail-title" className="font-editorial text-2xl font-bold text-[#FAF8F3] mt-1 tracking-tight">
                 {customer.fullName}
               </h2>
               {customer.address && (
@@ -84,31 +84,34 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                   <span>{customer.address}</span>
                 </p>
               )}
+              <p className="mt-1 font-mono-data text-xs text-[#B4CBC3]">{customer.primaryPhone}</p>
             </div>
 
             <button
+              type="button"
+              aria-label="Close customer details"
               onClick={onClose}
-              className="text-[#86AB9F] hover:text-[#FAF8F3] p-1.5 rounded hover:bg-[#174238] transition-colors"
+              className="grid min-h-11 min-w-11 place-items-center text-[#86AB9F] hover:text-[#FAF8F3] p-1.5 rounded hover:bg-[#174238] transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
           {/* Quick Action Ribbon */}
-          <div className="flex flex-wrap items-center gap-2 mt-5 pt-4 border-t border-[#1C3E37]">
+          <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-[#1C3E37]">
             <a
               href={`tel:${customer.primaryPhone}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#174238] hover:bg-[#205246] text-[#FAF8F3] text-xs font-semibold rounded border border-[#2B685A] transition-colors"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 bg-[#174238] hover:bg-[#205246] text-[#FAF8F3] text-xs font-semibold rounded border border-[#2B685A] transition-colors"
             >
               <Phone className="w-3.5 h-3.5 text-[#7EE787]" />
-              <span className="font-mono-data">{customer.primaryPhone}</span>
+              <span>Call</span>
             </a>
 
             <a
               href={`https://wa.me/${waPhone}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#174238] hover:bg-[#205246] text-[#FAF8F3] text-xs font-semibold rounded border border-[#2B685A] transition-colors"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 bg-[#174238] hover:bg-[#205246] text-[#FAF8F3] text-xs font-semibold rounded border border-[#2B685A] transition-colors"
             >
               <MessageSquare className="w-3.5 h-3.5 text-[#7EE787]" />
               <span>WhatsApp</span>
@@ -116,15 +119,16 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
 
             <button
               onClick={() => onRecordServiceForCustomer(customer)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#C25E00] hover:bg-[#A34F00] text-[#FAF8F3] text-xs font-bold rounded shadow-sm transition-all"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-1.5 bg-[#A34F00] hover:bg-[#A34F00] text-[#FAF8F3] text-xs font-bold rounded shadow-sm transition-all"
             >
               <Wrench className="w-3.5 h-3.5" />
-              <span>Record Service</span>
+              <span>Log visit</span>
             </button>
-
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
               onClick={() => onEdit(customer)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#12332C] hover:bg-[#1A423A] text-[#B4CBC3] hover:text-[#FAF8F3] text-xs font-medium rounded transition-colors"
+              className="inline-flex min-h-9 items-center gap-1 px-2.5 py-1.5 bg-[#12332C] hover:bg-[#1A423A] text-[#B4CBC3] hover:text-[#FAF8F3] text-xs font-medium rounded transition-colors"
             >
               <Edit className="w-3 h-3" />
               <span>Edit</span>
@@ -132,7 +136,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
 
             <button
               onClick={() => onPauseToggle(customer)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#12332C] hover:bg-[#1A423A] text-[#B4CBC3] hover:text-[#FAF8F3] text-xs font-medium rounded transition-colors"
+              className="inline-flex min-h-9 items-center gap-1 px-2.5 py-1.5 bg-[#12332C] hover:bg-[#1A423A] text-[#B4CBC3] hover:text-[#FAF8F3] text-xs font-medium rounded transition-colors"
             >
               {customer.remindersPaused ? (
                 <>
@@ -149,7 +153,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
 
             <button
               onClick={() => onArchiveToggle(customer)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#12332C] hover:bg-[#1A423A] text-[#86AB9F] hover:text-[#FF8B8B] text-xs font-medium rounded transition-colors ml-auto"
+              className="inline-flex min-h-9 items-center gap-1 px-2.5 py-1.5 bg-[#12332C] hover:bg-[#1A423A] text-[#86AB9F] hover:text-[#FF8B8B] text-xs font-medium rounded transition-colors ml-auto"
             >
               {customer.status === 'archived' ? (
                 <>
@@ -167,12 +171,12 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 space-y-5">
           {/* Purifier & Service Metrics Card (Warm Paper Layout) */}
-          <div className="bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl p-5 space-y-4">
+          <div className="bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl p-4 sm:p-5 space-y-3">
             <div className="flex items-baseline justify-between border-b border-[#DDD6C5] pb-2">
               <span className="font-editorial font-bold text-sm text-[#1B2421]">
-                Purifier System & Location Specifications
+                Purifier & service
               </span>
               <span className="text-xs text-[#5C6E67] font-mono-data">
                 Registered: {formatDisplayDate(customer.registrationDate)}
@@ -183,13 +187,13 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
               <div>
                 <span className="text-[#5C6E67] block">Brand</span>
                 <span className="font-bold text-[#1B2421] block mt-0.5">
-                  {customer.purifierBrand || 'Aqua Plus RO'}
+                  {customer.purifierBrand || '—'}
                 </span>
               </div>
               <div>
                 <span className="text-[#5C6E67] block">Model / Tank</span>
                 <span className="font-medium text-[#1B2421] block mt-0.5">
-                  {customer.purifierModel || 'Standard 12L'}
+                  {customer.purifierModel || '—'}
                 </span>
               </div>
               <div>
@@ -209,7 +213,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
             {/* Service Rhythm Status Bar */}
             <div className="pt-3 border-t border-[#DDD6C5] flex flex-wrap items-center justify-between gap-3 text-xs">
               <div>
-                <span className="text-[#5C6E67]">Last Service Visit:</span>{' '}
+                <span className="text-[#5C6E67]">Last visit</span>{' '}
                 <strong className="font-mono-data text-[#1B2421]">
                   {formatDisplayDate(customer.lastServiceDate)}
                 </strong>
@@ -219,7 +223,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
               </div>
 
               <div>
-                <span className="text-[#5C6E67]">Next Reminder Due:</span>{' '}
+                <span className="text-[#5C6E67]">Next reminder</span>{' '}
                 <strong
                   className={`font-mono-data font-bold ${
                     daysUntilNext !== null && daysUntilNext < 0
@@ -233,7 +237,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                 </strong>
                 {daysUntilNext !== null && (
                   <span className="ml-1 text-[11px] font-mono-data">
-                    ({daysUntilNext < 0 ? `${Math.abs(daysUntilNext)}d overdue` : `in ${daysUntilNext}d`})
+                    ({daysUntilNext < 0 ? `${Math.abs(daysUntilNext)}d overdue` : daysUntilNext === 0 ? 'due today' : `in ${daysUntilNext}d`})
                   </span>
                 )}
               </div>
