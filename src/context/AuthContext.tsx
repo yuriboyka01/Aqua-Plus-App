@@ -10,7 +10,7 @@ import {
   getRedirectResult,
   signOut,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth, googleProvider } from '../lib/firebaseAuth';
 import { AUTHORIZED_OWNER_EMAILS, isAllowlistedOwnerEmail } from '../lib/constants';
 
 export { AUTHORIZED_OWNER_EMAILS, isAllowlistedOwnerEmail };

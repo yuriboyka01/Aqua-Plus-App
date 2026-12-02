@@ -217,6 +217,89 @@ export function subscribeServiceRecords(
   );
 }
 
+export interface CompletedServiceWrites {
+  serviceId: string;
+  reminderId: string | null;
+  newServiceRecord: ServiceRecord;
+  customerUpdate: {
+    lastServiceDate: string;
+    updatedAt: string;
+    nextReminderDate?: string;
+  };
+  newReminder: Reminder | null;
+  shouldUpdateReminders: boolean;
+}
+
+/**
+ * Builds the exact Firestore write payloads for a completed service visit.
+ * When `recordData.nextReminderDate` is absent (no spun filter changed), the
+ * customer's existing `nextReminderDate` and active reminders are left untouched.
+ */
+export function buildCompletedServiceWrites(
+  recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  ownerId: string,
+  customer: Customer,
+  options: { serviceId?: string; reminderId?: string; nowIso?: string } = {}
+): CompletedServiceWrites {
+  const serviceId = options.serviceId ?? generateDocId('srv');
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const finalReminderDate = recordData.nextReminderDate?.trim() || undefined;
+  const shouldUpdateReminders = Boolean(finalReminderDate);
+
+  const rawRecord: Record<string, unknown> = {
+    ...recordData,
+    id: serviceId,
+    ownerId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  for (const key of Object.keys(rawRecord)) {
+    if (rawRecord[key] === undefined) {
+      delete rawRecord[key];
+    }
+  }
+  const newServiceRecord = rawRecord as unknown as ServiceRecord;
+
+  const customerUpdate: CompletedServiceWrites['customerUpdate'] = {
+    lastServiceDate: recordData.serviceDate,
+    updatedAt: nowIso,
+  };
+  if (finalReminderDate) {
+    customerUpdate.nextReminderDate = finalReminderDate;
+  }
+
+  let reminderId: string | null = null;
+  let newReminder: Reminder | null = null;
+  if (finalReminderDate) {
+    reminderId = options.reminderId ?? generateDocId('rem');
+    newReminder = {
+      id: reminderId,
+      customerId: customer.id,
+      customerName: customer.fullName,
+      customerPhone: customer.primaryPhone,
+      customerLocality: customer.locality || 'Madurai',
+      serviceRecordId: serviceId,
+      serviceCategory: recordData.serviceCategory,
+      lastServiceDate: recordData.serviceDate,
+      reminderDate: finalReminderDate,
+      status: 'upcoming',
+      messageStatus: 'not_sent',
+      ownerId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  return {
+    serviceId,
+    reminderId,
+    newServiceRecord,
+    customerUpdate,
+    newReminder,
+    shouldUpdateReminders,
+  };
+}
+
 export async function recordCompletedService(
   recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ownerId: string,
@@ -226,65 +309,47 @@ export async function recordCompletedService(
   const cPath = 'customers';
   const rPath = 'reminders';
 
-  const serviceId = generateDocId('srv');
-  const reminderId = generateDocId('rem');
-  const nowIso = new Date().toISOString();
-
-  const newServiceRecord: ServiceRecord = {
-    ...recordData,
-    id: serviceId,
-    ownerId,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-
-  const finalReminderDate = recordData.nextReminderDate;
-
-  const newReminder: Reminder = {
-    id: reminderId,
-    customerId: customer.id,
-    customerName: customer.fullName,
-    customerPhone: customer.primaryPhone,
-    customerLocality: customer.locality || 'Madurai',
-    serviceRecordId: serviceId,
-    serviceCategory: recordData.serviceCategory,
-    lastServiceDate: recordData.serviceDate,
-    reminderDate: finalReminderDate,
-    status: 'upcoming',
-    messageStatus: 'not_sent',
-    ownerId,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
+  const {
+    serviceId,
+    reminderId,
+    newServiceRecord,
+    customerUpdate,
+    newReminder,
+    shouldUpdateReminders,
+  } = buildCompletedServiceWrites(recordData, ownerId, customer);
+  const nowIso = newServiceRecord.updatedAt;
 
   try {
     const batch = writeBatch(db);
-    const oldReminders = await getDocs(query(collection(db, rPath), where('customerId', '==', customer.id)));
-    oldReminders.docs.forEach((reminderSnap) => {
-      const reminder = reminderSnap.data() as Reminder;
-      if (shouldSupersedeReminder(reminder.status)) {
-        batch.update(reminderSnap.ref, { status: 'superseded', updatedAt: nowIso });
-      }
-    });
+    if (shouldUpdateReminders) {
+      const oldReminders = await getDocs(query(collection(db, rPath), where('customerId', '==', customer.id)));
+      oldReminders.docs.forEach((reminderSnap) => {
+        const reminder = reminderSnap.data() as Reminder;
+        if (shouldSupersedeReminder(reminder.status)) {
+          batch.update(reminderSnap.ref, { status: 'superseded', updatedAt: nowIso });
+        }
+      });
+    }
 
     // 1. Save historical service record
     batch.set(doc(db, sPath, serviceId), newServiceRecord);
 
-    // 2. Update customer's latest service metrics
-    batch.update(doc(db, cPath, customer.id), {
-      lastServiceDate: recordData.serviceDate,
-      nextReminderDate: finalReminderDate,
-      updatedAt: nowIso,
-    });
+    // 2. Update customer's latest service metrics (preserving nextReminderDate when no reminder is set)
+    batch.update(doc(db, cPath, customer.id), customerUpdate);
 
-    // 3. Create or update scheduled reminder
-    batch.set(doc(db, rPath, reminderId), newReminder);
+    // 3. Create scheduled reminder only when spun filter changed
+    if (newReminder && reminderId) {
+      batch.set(doc(db, rPath, reminderId), newReminder);
+    }
 
     await batch.commit();
 
+    const reminderNote = newReminder
+      ? `Next reminder set to ${newReminder.reminderDate}.`
+      : 'No reminder set (spun filter not changed).';
     await recordAuditEvent(
       'SERVICE_RECORDED',
-      `Recorded ${recordData.serviceCategory} for ${customer.fullName} (₹${recordData.totalAmount}). Next reminder set to ${finalReminderDate}.`,
+      `Recorded ${recordData.serviceCategory} for ${customer.fullName} (₹${recordData.totalAmount}). ${reminderNote}`,
       'ServiceRecord',
       serviceId,
       ownerId

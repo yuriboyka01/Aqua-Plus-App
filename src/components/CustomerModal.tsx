@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { X, AlertTriangle, Check, User, Phone, MapPin, Tag, ShieldCheck } from 'lucide-react';
+import { useDialog } from './useDialog';
+import React, { useRef, useState, useEffect } from 'react';
+import { X } from 'lucide-react';
 import { Customer } from '../types';
 import { MADURAI_LOCALITIES, POPULAR_RO_BRANDS } from '../lib/constants';
 import { findDuplicatePhoneCustomer } from '../utils/businessLogic';
 import { getTodayKolkata } from '../utils/dateUtils';
+import { displayName } from '../utils/displayName';
 
 interface CustomerModalProps {
   isOpen: boolean;
@@ -86,7 +88,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setSaveError(null);
   }, [customerToEdit, isOpen, existingCustomers.length]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialog(dialogRef, isOpen);
   if (!isOpen) return null;
+
 
   // Duplicate phone detection
   const duplicateMatch = !duplicateWarningDismissed
@@ -151,286 +156,239 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0C231F]/65 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-2xl bg-[#FAF8F3] rounded-2xl shadow-2xl border border-[#DDD6C5] overflow-hidden my-6 max-h-[92vh] flex flex-col">
-        {/* Header */}
-        <div className="px-6 py-4 bg-[#0C231F] text-[#FAF8F3] flex items-center justify-between shrink-0 border-b border-[#1C3E37]">
-          <div>
-            <div className="text-[10px] text-[#7EE787] font-mono-data uppercase tracking-wider">
-              {isEditing ? 'Update Client Record' : 'Client Registration'}
-            </div>
-            <h2 className="font-editorial text-xl font-bold tracking-tight text-[#FAF8F3]">
-              {isEditing ? `Edit Customer: ${customerToEdit.fullName}` : 'Register New Customer'}
+    <div className="sheet-overlay">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="customer-form-title"
+        onKeyDown={event => { if (event.key === 'Escape' && !submitting) onClose(); }}
+        className="sheet"
+      >
+        <div className="sheet-header">
+          <div className="sheet-header-text">
+            <h2 id="customer-form-title" data-dialog-focus tabIndex={-1}>
+              {isEditing ? `Edit ${displayName(customerToEdit.fullName)}` : 'New customer'}
             </h2>
+            <p>{isEditing ? `${customerToEdit.customerId} · Update customer details` : 'Register customer & purifier details'}</p>
           </div>
           <button
+            type="button"
+            aria-label="Close customer form"
+            disabled={submitting}
             onClick={onClose}
-            className="text-[#86AB9F] hover:text-[#FAF8F3] p-1.5 rounded hover:bg-[#174238] transition-colors"
+            className="sheet-close"
           >
-            <X className="w-5 h-5" />
+            <X size={20} strokeWidth={1.5} />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 text-xs text-[#1B2421]">
-          {/* Error Alert Banner */}
-          {saveError && (
-            <div className="p-4 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-[#991B1B] space-y-1">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+          <div className="sheet-body">
+            {saveError && (
+              <p className="field-error" role="alert">{saveError}</p>
+            )}
+
+            {duplicateMatch && (
+              <div className="sheet-section">
+                <p className="field-error">
+                  Possible duplicate phone: {primaryPhone} already belongs to {displayName(duplicateMatch.fullName)} ({duplicateMatch.customerId}, {duplicateMatch.locality}).
+                </p>
                 <div>
-                  <p className="font-bold">Failed to Save Customer</p>
-                  <p className="text-[11px] leading-relaxed break-words">{saveError}</p>
-                </div>
-              </div>
-            </div>
-          )}
-          {/* Duplicate Phone Notice */}
-          {duplicateMatch && (
-            <div className="p-4 bg-[#FFF5E6] border border-[#F6D285] rounded-xl text-[#8C4A00] space-y-2">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-[#C25E00] shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="font-bold">Possible Duplicate Phone Detected</p>
-                  <p>
-                    A customer with phone <span className="font-mono-data font-bold">{primaryPhone}</span> already exists:
-                  </p>
-                  <p className="font-semibold text-[#1B2421]">
-                    {duplicateMatch.fullName} ({duplicateMatch.customerId}) in {duplicateMatch.locality}
-                  </p>
                   <button
                     type="button"
                     onClick={() => setDuplicateWarningDismissed(true)}
-                    className="mt-1 px-3 py-1 bg-[#F6D285] hover:bg-[#EDB856] text-[#613300] font-bold rounded text-[11px] transition-colors"
+                    className="action"
                   >
-                    Acknowledge & Save Anyway
+                    Acknowledge &amp; save anyway
                   </button>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Core Info */}
-          <div className="space-y-3 bg-[#F4F0E6] p-4 rounded-xl border border-[#E5DEC9]">
-            <span className="font-editorial font-bold text-sm text-[#1B2421] block border-b border-[#DDD6C5] pb-1.5">
-              1. Customer Identity & Contact
-            </span>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">
-                  Customer ID Reference
-                </label>
-                <input
-                  type="text"
-                  value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data"
-                  placeholder="e.g. AP-1005"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">
-                  Customer Full Name *
-                </label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded"
-                  placeholder="e.g. R. Murugesan"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">
-                  Primary Phone (WhatsApp) *
-                </label>
-                <input
-                  type="tel"
-                  value={primaryPhone}
-                  onChange={(e) => {
-                    setPrimaryPhone(e.target.value);
-                    setDuplicateWarningDismissed(false);
-                  }}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data"
-                  placeholder="e.g. 98421 45670"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">
-                  Alternate Phone (Optional)
-                </label>
-                <input
-                  type="tel"
-                  value={alternatePhone}
-                  onChange={(e) => setAlternatePhone(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data"
-                  placeholder="e.g. 0452 2480000"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">
-                  Madurai Locality *
-                </label>
-                <select
-                  value={locality}
-                  onChange={(e) => setLocality(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded"
-                >
-                  {MADURAI_LOCALITIES.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {loc}
-                    </option>
-                  ))}
-                  <option value="Other">Other Madurai locality...</option>
-                </select>
-                {locality === 'Other' && (
+            <section className="sheet-section">
+              <h3 className="sheet-section-title">Identity &amp; contact</h3>
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Customer ID</span>
                   <input
                     type="text"
-                    value={customLocality}
-                    onChange={(e) => setCustomLocality(e.target.value)}
-                    placeholder="Enter locality / neighborhood"
-                    className="mt-2 w-full px-3 py-1.5 bg-[#FAF8F3] border border-[#DDD6C5] rounded"
+                    value={customerId}
+                    onChange={(e) => setCustomerId(e.target.value)}
+                    placeholder="e.g. AP-1005"
+                    required
                   />
-                )}
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">
-                  Street Address & Landmark
                 </label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="House number, Street, Near landmark"
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded"
-                />
+
+                <label className="field">
+                  <span className="field-label">Full name *</span>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. R. Murugesan"
+                    required
+                  />
+                </label>
+
+                <label className="field">
+                  <span className="field-label">Primary phone (WhatsApp) *</span>
+                  <input
+                    type="tel"
+                    value={primaryPhone}
+                    onChange={(e) => {
+                      setPrimaryPhone(e.target.value);
+                      setDuplicateWarningDismissed(false);
+                    }}
+                    placeholder="e.g. 98421 45670"
+                    required
+                  />
+                </label>
+
+                <label className="field">
+                  <span className="field-label">Alternate phone <span className="field-optional">Optional</span></span>
+                  <input
+                    type="tel"
+                    value={alternatePhone}
+                    onChange={(e) => setAlternatePhone(e.target.value)}
+                    placeholder="e.g. 0452 2480000"
+                  />
+                </label>
               </div>
-            </div>
-          </div>
 
-          {/* Purifier Machine Specifications */}
-          <div className="space-y-3 bg-[#F4F0E6] p-4 rounded-xl border border-[#E5DEC9]">
-            <span className="font-editorial font-bold text-sm text-[#1B2421] block border-b border-[#DDD6C5] pb-1.5">
-              2. Purifier System Specifications
-            </span>
+              <div className="field-row">
+                <div className="field">
+                  <label className="field">
+                    <span className="field-label">Madurai locality *</span>
+                    <select
+                      value={locality}
+                      onChange={(e) => setLocality(e.target.value)}
+                    >
+                      {MADURAI_LOCALITIES.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))}
+                      <option value="Other">Other Madurai locality...</option>
+                    </select>
+                  </label>
+                  {locality === 'Other' && (
+                    <input
+                      type="text"
+                      aria-label="Custom locality"
+                      value={customLocality}
+                      onChange={(e) => setCustomLocality(e.target.value)}
+                      placeholder="Enter locality / neighborhood"
+                    />
+                  )}
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">Brand</label>
+                <label className="field">
+                  <span className="field-label">Street address &amp; landmark <span className="field-optional">Optional</span></span>
+                  <input
+                    type="text"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="House number, Street, Near landmark"
+                  />
+                </label>
+              </div>
+            </section>
+
+            <section className="sheet-section">
+              <h3 className="sheet-section-title">Purifier system</h3>
+              <div className="field-row field-row-3">
+                <label className="field">
+                  <span className="field-label">Brand</span>
+                  <select
+                    value={purifierBrand}
+                    onChange={(e) => setPurifierBrand(e.target.value)}
+                  >
+                    {POPULAR_RO_BRANDS.map((brand) => (
+                      <option key={brand} value={brand}>
+                        {brand}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field">
+                  <span className="field-label">Model / specs <span className="field-optional">Optional</span></span>
+                  <input
+                    type="text"
+                    value={purifierModel}
+                    onChange={(e) => setPurifierModel(e.target.value)}
+                    placeholder="e.g. Grand Plus 12L"
+                  />
+                </label>
+
+                <label className="field">
+                  <span className="field-label">Interval (days)</span>
+                  <input
+                    type="number"
+                    min="30"
+                    max="365"
+                    step="15"
+                    value={defaultIntervalDays}
+                    onChange={(e) => setDefaultIntervalDays(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <section className="sheet-section">
+              <h3 className="sheet-section-title">Reminder consent</h3>
+              <label className="field-check">
+                <input
+                  type="checkbox"
+                  checked={whatsappConsent}
+                  onChange={(e) => setWhatsappConsent(e.target.checked)}
+                />
+                <span>Customer consents to WhatsApp maintenance reminders</span>
+              </label>
+
+              <label className="field">
+                <span className="field-label">Consent recorded via</span>
                 <select
-                  value={purifierBrand}
-                  onChange={(e) => setPurifierBrand(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded"
+                  value={consentSource}
+                  onChange={(e) => setConsentSource(e.target.value)}
                 >
-                  {POPULAR_RO_BRANDS.map((brand) => (
-                    <option key={brand} value={brand}>
-                      {brand}
-                    </option>
-                  ))}
+                  <option value="In-person service visit agreement">In-person service visit agreement</option>
+                  <option value="Phone call agreement">Agreed over phone call</option>
+                  <option value="Installation order sheet">Installation work order signed</option>
+                  <option value="WhatsApp chat confirmation">WhatsApp chat confirmation</option>
                 </select>
-              </div>
+              </label>
+            </section>
 
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">Model / Specs</label>
-                <input
-                  type="text"
-                  value={purifierModel}
-                  onChange={(e) => setPurifierModel(e.target.value)}
-                  placeholder="e.g. Grand Plus 12L / Copper Alkaline"
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded"
+            <section className="sheet-section">
+              <label className="field">
+                <span className="field-label">Field &amp; directions notes <span className="field-optional">Optional</span></span>
+                <textarea
+                  rows={2}
+                  value={customerNotes}
+                  onChange={(e) => setCustomerNotes(e.target.value)}
+                  placeholder="e.g. High borewell TDS (1100 ppm), preferred timing after 5 PM."
                 />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#2D3733] mb-1">Default Interval (Days)</label>
-                <input
-                  type="number"
-                  min="30"
-                  max="365"
-                  step="15"
-                  value={defaultIntervalDays}
-                  onChange={(e) => setDefaultIntervalDays(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data"
-                />
-              </div>
-            </div>
+              </label>
+            </section>
           </div>
 
-          {/* Consent Recording */}
-          <div className="space-y-3 bg-[#EBF7F2] p-4 rounded-xl border border-[#C6EAD8]">
-            <span className="font-editorial font-bold text-sm text-[#163830] block border-b border-[#C6EAD8] pb-1.5">
-              3. Service Reminder Consent & Channel
-            </span>
-
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={whatsappConsent}
-                onChange={(e) => setWhatsappConsent(e.target.checked)}
-                className="mt-0.5 rounded text-[#163830]"
-              />
-              <span className="text-[#163830]">
-                <strong>Customer Consents to WhatsApp Maintenance Reminders:</strong> Agreed to receive service follow-ups when routine checks are due.
-              </span>
-            </label>
-
-            <div>
-              <label className="block text-[#165B50] font-semibold mb-1">Consent Recorded Via</label>
-              <select
-                value={consentSource}
-                onChange={(e) => setConsentSource(e.target.value)}
-                className="w-full px-3 py-1.5 bg-[#FAF8F3] border border-[#C6EAD8] rounded text-[#163830]"
-              >
-                <option value="In-person service visit agreement">In-person service visit agreement</option>
-                <option value="Phone call agreement">Agreed over phone call</option>
-                <option value="Installation order sheet">Installation work order signed</option>
-                <option value="WhatsApp chat confirmation">WhatsApp chat confirmation</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Notes */}
-          <div>
-            <label className="block font-semibold text-[#2D3733] mb-1">
-              Field & Directions Notes
-            </label>
-            <textarea
-              rows={2}
-              value={customerNotes}
-              onChange={(e) => setCustomerNotes(e.target.value)}
-              placeholder="e.g. High borewell TDS (1100 ppm), preferred timing after 5 PM."
-              className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded"
-            />
-          </div>
-
-          {/* Actions */}
-          <div className="pt-3 border-t border-[#DDD6C5] flex items-center justify-between">
+          <div className="sheet-footer">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="px-4 py-2 text-xs font-semibold text-[#5C6E67] hover:text-[#1B2421]"
+              className="action"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="px-6 py-2.5 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] font-bold text-xs rounded-lg shadow-sm flex items-center gap-2 transition-all active:scale-98 disabled:opacity-50"
+              className="action action-primary"
             >
-              <Check className="w-4 h-4 text-[#7EE787]" />
-              <span>{submitting ? 'Saving...' : isEditing ? 'Update Client Record' : 'Save Customer Record'}</span>
+              {submitting ? 'Saving...' : isEditing ? 'Update customer' : 'Save customer'}
             </button>
           </div>
         </form>

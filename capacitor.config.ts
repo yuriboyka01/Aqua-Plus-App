@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.aquaplus.service',
-  appName: 'AquaPlus Service',
+  appName: 'Aqua Plus RO Tech',
   webDir: 'dist',
   plugins: {
     CapacitorHttp: {

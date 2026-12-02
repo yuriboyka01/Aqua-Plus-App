@@ -1,28 +1,5 @@
+import { PageHeading } from '../components/OperationsUI';
 import React, { useState, useEffect } from 'react';
-import {
-  Settings as SettingsIcon,
-  Building,
-  Mail,
-  Clock,
-  MessageSquare,
-  ShieldCheck,
-  Save,
-  Check,
-  AlertTriangle,
-  Send,
-  Database,
-  ExternalLink,
-  Phone,
-  MapPin,
-  RefreshCw,
-  Server,
-  Globe,
-  Sliders,
-  FileSpreadsheet,
-  Smartphone,
-  Download,
-  LogOut,
-} from 'lucide-react';
 import { AppSettings, Customer, ServiceRecord, InventoryItem } from '../types';
 import { DEFAULT_SERVICE_CATEGORIES, APP_VERSION, APP_LATEST_RELEASE_URL, APP_RELEASES_URL } from '../lib/constants';
 import { exportCustomersToCsv, exportServiceRecordsToCsv, exportInventoryToCsv } from '../utils/csvExport';
@@ -210,638 +187,415 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  return (
-    <div className="space-y-8 max-w-5xl pb-16">
-      {/* Editorial Header */}
-      <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-4 border-b border-[#E5DEC9] pb-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-[#5C6E67] mb-1">
-            <span className="font-editorial italic text-[#1B2421]">Aqua Plus RO Tech</span>
-            <span>·</span>
-            <span>Technical Configuration Sheet</span>
-            <span>·</span>
-            <span className="font-mono-data text-[#165B50] font-semibold">Madurai Central Office</span>
-          </div>
-          <h1 className="font-editorial text-2xl font-bold text-[#1B2421] tracking-tight">
-            Business Identity & Operational Settings
-          </h1>
-          <p className="text-xs text-[#5C6E67] mt-0.5">
-            Maintenance interval matrix, Meta WhatsApp Cloud API credentials, bilingual reminder templates, and daily report timing.
-          </p>
-        </div>
+  const renderIntegrationState = (status: string) => {
+    const connected = status === 'configured';
+    return (
+      <span className={connected ? 'text-[13px] font-semibold text-[var(--color-ink)]' : 'text-[13px] font-semibold text-[var(--color-stamp-red)]'}>
+        {connected ? 'Connected' : 'Not connected'}
+      </span>
+    );
+  };
 
-        {savedSuccess && (
-          <div className="px-3.5 py-2 bg-[#EBF7F2] text-[#163830] border border-[#C6EAD8] rounded text-xs font-bold flex items-center gap-1.5 animate-in fade-in shrink-0">
-            <Check className="w-4 h-4 text-[#165B50]" />
-            <span>Settings Saved!</span>
-          </div>
-        )}
-      </div>
+  return (
+    <div className="directory-page pb-8">
+      <PageHeading
+        title="Settings"
+        detail="Business profile, service intervals and messaging"
+        actions={savedSuccess ? <span role="status" className="text-[13px] font-semibold text-[var(--color-ink)]">Saved</span> : undefined}
+      />
 
       {saveError && (
-        <div role="alert" className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>{saveError}</span>
-          </div>
-          <button type="button" onClick={() => setSaveError(null)} className="text-[11px] font-bold hover:underline">
+        <div className="flex items-center justify-between gap-2" role="alert">
+          <p className="field-error">{saveError}</p>
+          <button type="button" onClick={() => setSaveError(null)} className="action action-subtle">
             Dismiss
           </button>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* SECTION 1: Business Identity & Shop Profile */}
-        <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-[#EDE7DA] text-[#1B2421]">
-            <Building className="w-4 h-4 text-[#165B50]" />
-            <h2 className="font-bold text-xs">1. Business Profile & Madurai Headquarters</h2>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">Business Name *</label>
+      <form onSubmit={handleSave} className="grid gap-6">
+        <section className="sheet-section" style={{ borderTop: 0, paddingTop: 0 }}>
+          <h2 className="sheet-section-title">1. Business profile</h2>
+          <div className="field-row">
+            <label className="field">
+              <span className="field-label">Business name *</span>
               <input
                 type="text"
                 value={formData.businessName}
                 onChange={(e) => handleChange('businessName', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md focus:outline-none focus:border-[#163830] text-[#1B2421]"
                 required
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">City / Region *</label>
+            <label className="field">
+              <span className="field-label">City / region *</span>
               <input
                 type="text"
                 value={formData.location}
                 onChange={(e) => handleChange('location', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md focus:outline-none focus:border-[#163830] text-[#1B2421]"
                 required
               />
-            </div>
+            </label>
+          </div>
 
-            <div className="sm:col-span-2">
-              <label className="block font-semibold text-[#2D3733] mb-1">Shop / Business Address *</label>
-              <input
-                type="text"
-                value={formData.businessAddress}
-                onChange={(e) => handleChange('businessAddress', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md focus:outline-none focus:border-[#163830] text-[#1B2421]"
-                required
-              />
-            </div>
+          <label className="field">
+            <span className="field-label">Shop / business address *</span>
+            <input
+              type="text"
+              value={formData.businessAddress}
+              onChange={(e) => handleChange('businessAddress', e.target.value)}
+              required
+            />
+          </label>
 
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">Primary Business Phone *</label>
+          <div className="field-row">
+            <label className="field">
+              <span className="field-label">Primary business phone *</span>
               <input
                 type="text"
                 value={formData.primaryPhone}
                 onChange={(e) => handleChange('primaryPhone', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-mono-data text-[#1B2421]"
                 required
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">Secondary Business Phone</label>
+            <label className="field">
+              <span className="field-label">Secondary phone</span>
               <input
                 type="text"
                 value={formData.secondaryPhone}
                 onChange={(e) => handleChange('secondaryPhone', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-mono-data text-[#1B2421]"
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">Official Business Email</label>
+            <label className="field">
+              <span className="field-label">Business email</span>
               <input
                 type="email"
                 value={formData.businessEmail}
                 onChange={(e) => handleChange('businessEmail', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-mono-data text-[#1B2421]"
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">Business Website</label>
+            <label className="field">
+              <span className="field-label">Website</span>
               <input
                 type="url"
                 value={formData.website}
                 onChange={(e) => handleChange('website', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md text-[#1B2421]"
               />
-            </div>
+            </label>
           </div>
-        </div>
+        </section>
 
-        {/* SECTION 2: Maintenance Intervals & Scheduling Cadence */}
-        <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-[#EDE7DA] text-[#1B2421]">
-            <Clock className="w-4 h-4 text-[#165B50]" />
-            <h2 className="font-bold text-xs">2. Service Interval Matrix & Cadence Rules</h2>
-          </div>
-
-          <p className="text-xs text-[#5C6E67]">
-            Default maintenance intervals in days. Each individual service record and customer can also override these defaults.
+        <section className="sheet-section">
+          <h2 className="sheet-section-title">2. Service intervals (days)</h2>
+          <p className="field-hint">
+            Default maintenance intervals in days. Individual records and customers can override these.
           </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="field-row">
             {DEFAULT_SERVICE_CATEGORIES.map((cat) => {
               const currentDays = formData.categoryIntervals?.[cat.category] || cat.defaultDays;
               return (
-                <div key={cat.category} className="p-3 bg-[#F4F0E6] border border-[#DDD6C5] rounded-lg text-xs space-y-2">
-                  <span className="font-semibold text-[#1B2421] block truncate">{cat.category}</span>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min="15"
-                      max="730"
-                      step="15"
-                      value={currentDays}
-                      onChange={(e) => handleCategoryIntervalChange(cat.category, Number(e.target.value))}
-                      className="w-20 px-2.5 py-1 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded font-bold font-mono-data text-[#1B2421] focus:border-[#163830]"
-                    />
-                    <span className="text-[#5C6E67] font-mono-data text-[11px]">days</span>
-                  </div>
-                </div>
+                <label key={cat.category} className="field">
+                  <span className="field-label">{cat.category}</span>
+                  <input
+                    type="number"
+                    min="15"
+                    max="730"
+                    step="15"
+                    value={currentDays}
+                    onChange={(e) => handleCategoryIntervalChange(cat.category, Number(e.target.value))}
+                  />
+                </label>
               );
             })}
           </div>
-        </div>
+        </section>
 
-        {/* SECTION 3: Bilingual WhatsApp Reminder Templates */}
-        <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-[#EDE7DA] text-[#1B2421]">
-            <MessageSquare className="w-4 h-4 text-[#165B50]" />
-            <h2 className="font-bold text-xs">3. Bilingual WhatsApp Reminder Templates (EN & TA)</h2>
-          </div>
-
-          <div className="text-[11px] text-[#5C6E67] flex flex-wrap items-center gap-2">
-            <span>Available Variables:</span>
-            <code className="bg-[#F4F0E6] px-1.5 py-0.5 rounded font-mono-data text-[#163830]">{'{{customer_name}}'}</code>
-            <code className="bg-[#F4F0E6] px-1.5 py-0.5 rounded font-mono-data text-[#163830]">{'{{last_service_date}}'}</code>
-            <code className="bg-[#F4F0E6] px-1.5 py-0.5 rounded font-mono-data text-[#163830]">{'{{business_phone}}'}</code>
-            <code className="bg-[#F4F0E6] px-1.5 py-0.5 rounded font-mono-data text-[#163830]">{'{{business_name}}'}</code>
-          </div>
-
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block font-semibold text-[#1B2421] mb-1">
-                English Message Template
-              </label>
-              <textarea
-                rows={3}
-                value={formData.whatsappTemplateEn}
-                onChange={(e) => handleChange('whatsappTemplateEn', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-sans-ui text-xs text-[#1B2421] focus:border-[#163830]"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-[#1B2421] mb-1">
-                Tamil Message Template (தமிழ்)
-              </label>
-              <textarea
-                rows={3}
-                value={formData.whatsappTemplateTa}
-                onChange={(e) => handleChange('whatsappTemplateTa', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-sans-ui text-xs text-[#1B2421] focus:border-[#163830]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 4: Meta WhatsApp Cloud API Integration Adapter */}
-        <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#EDE7DA]">
-            <div className="flex items-center gap-2 text-[#1B2421]">
-              <MessageSquare className="w-4 h-4 text-[#165B50]" />
-              <h2 className="font-bold text-xs">4. Meta WhatsApp Business Cloud API Gateway</h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={loadIntegrationStatus}
-                title="Refresh integration status"
-                className="text-[#165B50] hover:text-[#0E2822] p-1 rounded transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
-              <span className="font-mono-data text-[11px] text-[#5C6E67]">
-                Status: {integrationStatuses.whatsapp.status === 'configured' ? 'Credentials present (connectivity unverified)' : integrationStatuses.whatsapp.status === 'error' ? 'Backend unavailable' : 'Credentials not configured'}
-              </span>
-            </div>
-          </div>
-
-          <p className="text-xs text-[#5C6E67] leading-relaxed">
-            {integrationStatuses.whatsapp.details}
+        <section className="sheet-section">
+          <h2 className="sheet-section-title">3. WhatsApp reminder templates</h2>
+          <p className="field-hint">
+            Variables: {'{{customer_name}}'} · {'{{last_service_date}}'} · {'{{business_phone}}'} · {'{{business_name}}'}
           </p>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-lg text-[11px]">
-            <span className="font-semibold text-[#1B2421]">Gemini Vision AI (Inventory Scanner)</span>
-            <span className="font-mono-data text-[#5C6E67]">
-              {integrationStatuses.gemini.status === 'configured'
-                ? `Ready (${integrationStatuses.gemini.model || "gemini-2.5-flash"})`
-                : integrationStatuses.gemini.status === 'error'
-                  ? 'Backend unavailable'
-                  : 'API key not configured'}
-            </span>
+          <label className="field">
+            <span className="field-label">English template</span>
+            <textarea
+              rows={3}
+              value={formData.whatsappTemplateEn}
+              onChange={(e) => handleChange('whatsappTemplateEn', e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">Tamil template (தமிழ்)</span>
+            <textarea
+              rows={3}
+              value={formData.whatsappTemplateTa}
+              onChange={(e) => handleChange('whatsappTemplateTa', e.target.value)}
+            />
+          </label>
+        </section>
+
+        <section className="sheet-section">
+          <div className="section-title">
+            <h2 className="sheet-section-title">4. Integrations &amp; backend API</h2>
+            <button type="button" onClick={loadIntegrationStatus} className="action action-subtle">
+              Refresh
+            </button>
           </div>
 
-          {/* All provider requests go through the protected backend; credentials never enter the client bundle. */}
-          <div className="bg-[#EBF7F2] p-3.5 rounded-lg border border-[#C6EAD8] space-y-2 text-xs text-[#163830]">
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-bold flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-[#165B50]" />
-                <span>Gateway Connection: Protected AquaPlus API Server</span>
-              </span>
-              <span className="font-mono-data text-[10px] bg-[#F4F0E6] text-[#163830] px-2 py-0.5 rounded-full font-bold shrink-0">
-                {apiEndpointMode}
-              </span>
+          <div className="sheet-kv">
+            <div className="sheet-kv-row">
+              <span>WhatsApp Cloud API</span>
+              {renderIntegrationState(integrationStatuses.whatsapp.status)}
             </div>
-            <p className="text-[11px] text-[#2D5A4C] leading-relaxed">
-              WhatsApp, email, and Gemini Vision AI inventory scan requests are sent through the protected AquaPlus backend. Meta and Resend credentials stay on the server and are never bundled into the web or Android app. Web deployments use the same-origin API. Android builds need the public HTTPS backend URL saved below, or VITE_API_BASE_URL set before building.
-            </p>
+            <div className="sheet-kv-row">
+              <span>Gemini Vision AI</span>
+              {renderIntegrationState(integrationStatuses.gemini.status)}
+            </div>
+            <div className="sheet-kv-row">
+              <span>Email SMTP / Resend</span>
+              {renderIntegrationState(integrationStatuses.email.status)}
+            </div>
+            <div className="sheet-kv-row">
+              <span>API mode</span>
+              <strong>{apiEndpointMode}</strong>
+            </div>
+          </div>
 
-            <details open={nativeShell || !!apiBaseUrl} className="mt-2 text-[11px] text-[#5C6E67]">
-              <summary className="cursor-pointer hover:text-[#163830] font-semibold flex items-center gap-1">
-                <Server className="w-3 h-3" />
-                <span>Backend API URL (required for Android unless configured at build time)</span>
-              </summary>
-              <div className="mt-2 pt-2 border-t border-[#C6EAD8] space-y-2">
-                <p className="text-[10px] text-[#5C6E67]">
-                  For web deployments served by the backend, leave this blank. In the Android app, enter the public HTTPS URL of the deployed backend. This URL is public configuration, not a secret. Never paste access tokens or API keys here.
-                </p>
-                <div className="flex flex-col sm:flex-row items-center gap-2">
+          <p className="field-hint">{integrationStatuses.whatsapp.details}</p>
+
+          <details open={nativeShell || !!apiBaseUrl}>
+            <summary className="text-[13px] font-semibold text-[var(--color-accent)] cursor-pointer py-1">
+              Backend API URL (required for Android builds)
+            </summary>
+            <div className="grid gap-2.5 pt-2">
+              <p className="field-hint">
+                Leave blank for same-origin web deployments. For Android, enter the public HTTPS backend URL.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <label className="field flex-1">
                   <input
                     type="url"
+                    aria-label="Backend API URL"
                     value={apiBaseUrl}
                     onChange={(e) => {
                       setApiBaseUrlState(e.target.value);
                       setApiHealthNote(null);
                     }}
                     placeholder="https://your-aquaplus-backend.run.app"
-                    className="w-full px-3 py-1.5 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data text-[#1B2421]"
                   />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setApiBaseUrl(apiBaseUrl);
-                      setApiBaseUrlState(getApiBaseUrl());
-                      setApiBaseUrlSaved(true);
-                      setTimeout(() => setApiBaseUrlSaved(false), 2500);
-                      const health = await checkBackendHealth();
-                      setApiHealthNote(health);
-                      loadIntegrationStatus();
-                      checkReleaseStatus();
-                    }}
-                    className="w-full sm:w-auto px-3.5 py-1.5 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] font-semibold rounded text-xs flex items-center justify-center gap-1.5 transition-colors shrink-0"
-                  >
-                    <Check className="w-3.5 h-3.5 text-[#7EE787]" />
-                    <span>{apiBaseUrlSaved ? 'Saved' : 'Save API URL'}</span>
-                  </button>
-                </div>
-                {apiHealthNote && (
-                  <p className={`text-[11px] font-mono-data px-2.5 py-1.5 rounded border ${
-                    apiHealthNote.ok
-                      ? 'bg-[#FAF8F3] border-[#C6EAD8] text-[#163830]'
-                      : 'bg-rose-50 border-rose-200 text-rose-800'
-                  }`}>
-                    {apiHealthNote.message}
-                  </p>
-                )}
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setApiBaseUrl(apiBaseUrl);
+                    setApiBaseUrlState(getApiBaseUrl());
+                    setApiBaseUrlSaved(true);
+                    setTimeout(() => setApiBaseUrlSaved(false), 2500);
+                    const health = await checkBackendHealth();
+                    setApiHealthNote(health);
+                    loadIntegrationStatus();
+                    checkReleaseStatus();
+                  }}
+                  className="action"
+                >
+                  {apiBaseUrlSaved ? 'Saved' : 'Save API URL'}
+                </button>
               </div>
-            </details>
-          </div>
+              {apiHealthNote && (
+                <p className={apiHealthNote.ok ? 'field-hint' : 'field-error'}>
+                  {apiHealthNote.message}
+                </p>
+              )}
+            </div>
+          </details>
 
-          <div className="bg-[#F4F0E6] p-3.5 rounded-lg border border-[#DDD6C5] space-y-3 text-xs">
-            <span className="font-semibold text-[#2D3733] block">Live test message (restricted to WHATSAPP_TEST_RECIPIENT):</span>
-            <div className="flex flex-col sm:flex-row items-center gap-2">
-              <input
-                type="text"
-                value={testPhone}
-                onChange={(e) => setTestPhone(e.target.value)}
-                placeholder="Phone e.g. 7010329920"
-                className="w-full sm:w-60 px-3 py-1.5 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data text-[#1B2421]"
-              />
+          <div className="grid gap-2 pt-1">
+            <span className="field-label">Test WhatsApp gateway</span>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <label className="field flex-1">
+                <input
+                  type="text"
+                  aria-label="Test WhatsApp phone"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="Phone e.g. 7010329920"
+                />
+              </label>
               <button
                 type="button"
                 onClick={handleTestWhatsApp}
                 disabled={testingWa}
-                className="w-full sm:w-auto px-3.5 py-1.5 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] font-semibold rounded text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                className="action"
               >
-                <Send className="w-3.5 h-3.5 text-[#7EE787]" />
-                <span>{testingWa ? 'Testing...' : 'Test WhatsApp Gateway'}</span>
+                {testingWa ? 'Testing...' : 'Test WhatsApp'}
               </button>
             </div>
-            {waTestOutput && (
-              <p className="text-[11px] text-[#1B2421] bg-[#FAF8F3] p-2.5 rounded border border-[#DDD6C5] font-mono-data">
-                {waTestOutput}
-              </p>
-            )}
+            {waTestOutput && <p className="field-hint">{waTestOutput}</p>}
           </div>
-        </div>
+        </section>
 
-        {/* SECTION 5: Owner Daily Report & Notification Schedule */}
-        <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#EDE7DA]">
-            <div className="flex items-center gap-2 text-[#1B2421]">
-              <Mail className="w-4 h-4 text-[#165B50]" />
-              <h2 className="font-bold text-xs">5. Owner Morning Digest & Email Provider</h2>
-            </div>
-            <span className="font-mono-data text-[11px] text-[#5C6E67]">
-              Status: {integrationStatuses.email.status === 'configured' ? 'Credentials present (connectivity unverified)' : integrationStatuses.email.status === 'error' ? 'Backend unavailable' : 'Credentials not configured'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">
-                Owner Digest Email Recipient *
-              </label>
+        <section className="sheet-section">
+          <h2 className="sheet-section-title">5. Daily digest &amp; email</h2>
+          <div className="field-row">
+            <label className="field">
+              <span className="field-label">Owner digest email *</span>
               <input
                 type="email"
                 value={formData.ownerNotificationEmail}
                 onChange={(e) => handleChange('ownerNotificationEmail', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-mono-data text-[#1B2421]"
                 required
               />
-              <p className="text-[11px] text-[#5C6E67] mt-1">
-                Proposed default: aquaplusrosales@gmail.com
-              </p>
-            </div>
+            </label>
 
-            <div>
-              <label className="block font-semibold text-[#2D3733] mb-1">
-                Daily Report Send Time (Asia/Kolkata)
-              </label>
+            <label className="field">
+              <span className="field-label">Send time (Asia/Kolkata)</span>
               <input
                 type="time"
                 value={formData.dailyReportTime}
                 onChange={(e) => handleChange('dailyReportTime', e.target.value)}
-                className="w-full px-3 py-2 bg-[#F4F0E6] border border-[#DDD6C5] rounded-md font-mono-data text-[#1B2421]"
               />
-              <p className="text-[11px] text-[#5C6E67] mt-1">Proposed default: 09:00 AM</p>
-            </div>
-          </div>
-
-          <div className="p-3 bg-[#F4F0E6] rounded-lg border border-[#DDD6C5] text-xs">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={formData.ownerEmailConfirmed}
-                onChange={(e) => handleChange('ownerEmailConfirmed', e.target.checked)}
-                className="mt-0.5 w-4 h-4 text-[#163830] rounded"
-              />
-              <span className="text-[#2D3733]">
-                <strong>Confirm Recipient Email Address:</strong> I confirm that{' '}
-                <span className="font-mono-data">{formData.ownerNotificationEmail}</span> is the authorized owner recipient for daily service and reminder digests.
-              </span>
             </label>
           </div>
 
-          <div className="bg-[#F4F0E6] p-3.5 rounded-lg border border-[#DDD6C5] space-y-3 text-xs">
-            <span className="font-semibold text-[#2D3733] block">Test Owner Email Delivery:</span>
-            <div className="flex flex-col sm:flex-row items-center gap-2">
-              <input
-                type="email"
-                value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)}
-                className="w-full sm:w-72 px-3 py-1.5 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded font-mono-data text-[#1B2421]"
-              />
+          <label className="field-check">
+            <input
+              type="checkbox"
+              checked={formData.ownerEmailConfirmed}
+              onChange={(e) => handleChange('ownerEmailConfirmed', e.target.checked)}
+            />
+            <span>Confirm {formData.ownerNotificationEmail} as authorized owner recipient</span>
+          </label>
+
+          <div className="grid gap-2">
+            <span className="field-label">Test owner email delivery</span>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <label className="field flex-1">
+                <input
+                  type="email"
+                  aria-label="Test email recipient"
+                  value={testEmail}
+                  onChange={(e) => setTestEmail(e.target.value)}
+                />
+              </label>
               <button
                 type="button"
                 onClick={handleTestEmail}
                 disabled={testingEmail}
-                className="w-full sm:w-auto px-3.5 py-1.5 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] font-semibold rounded text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                className="action"
               >
-                <Send className="w-3.5 h-3.5 text-[#7EE787]" />
-                <span>{testingEmail ? 'Sending...' : 'Send Test Digest'}</span>
+                {testingEmail ? 'Sending...' : 'Send test digest'}
               </button>
             </div>
-            {emailTestOutput && (
-              <p className="text-[11px] text-[#1B2421] bg-[#FAF8F3] p-2.5 rounded border border-[#DDD6C5] font-mono-data">
-                {emailTestOutput}
-              </p>
+            {emailTestOutput && <p className="field-hint">{emailTestOutput}</p>}
+          </div>
+        </section>
+
+        <section className="sheet-section">
+          <h2 className="sheet-section-title">6. Data export &amp; sample data</h2>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => exportCustomersToCsv(customers)} className="action">
+              Export customers ({customers.length})
+            </button>
+            <button type="button" onClick={() => exportInventoryToCsv(inventory)} className="action">
+              Export stock ({inventory.length})
+            </button>
+            <button type="button" onClick={() => exportServiceRecordsToCsv(serviceRecords)} className="action">
+              Export history ({serviceRecords.length})
+            </button>
+            <button type="button" onClick={onOpenSeedDataModal} className="action">
+              {hasSampleData ? 'Manage sample data' : 'Load sample data'}
+            </button>
+          </div>
+        </section>
+
+        <section className="sheet-section">
+          <h2 className="sheet-section-title">7. Mobile app releases</h2>
+          <div className="sheet-kv">
+            <div className="sheet-kv-row">
+              <span>Installed version</span>
+              <strong>v{APP_VERSION}</strong>
+            </div>
+            <div className="sheet-kv-row">
+              <span>Release status</span>
+              <strong>
+                {checkingRelease
+                  ? 'Checking...'
+                  : releaseInfo?.isUpdateAvailable
+                    ? `${releaseInfo.tagName} available`
+                    : releaseInfo
+                      ? 'Up to date'
+                      : 'Unknown'}
+              </strong>
+            </div>
+            {releaseInfo?.apkFileName && (
+              <div className="sheet-kv-row">
+                <span>APK package</span>
+                <strong>{releaseInfo.apkFileName} · {releaseInfo.apkSizeFormatted}</strong>
+              </div>
             )}
           </div>
-        </div>
-
-        {/* SECTION 6: Data Export & Sample Data Management */}
-        <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-[#EDE7DA] text-[#1B2421]">
-            <Database className="w-4 h-4 text-[#165B50]" />
-            <h2 className="font-bold text-xs">6. Data Export & Operational Backups</h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => exportCustomersToCsv(customers)}
-              className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-semibold rounded border border-[#DDD6C5] transition-colors"
-            >
-              Export Customers CSV ({customers.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => exportInventoryToCsv(inventory)}
-              className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-semibold rounded border border-[#DDD6C5] transition-colors"
-            >
-              Export Inventory CSV ({inventory.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => exportServiceRecordsToCsv(serviceRecords)}
-              className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-semibold rounded border border-[#DDD6C5] transition-colors"
-            >
-              Export Service History CSV ({serviceRecords.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSeedDataModal}
-              className="px-3.5 py-2 text-xs font-semibold rounded border border-[#DDD6C5] bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#2D3733] transition-colors"
-            >
-              {hasSampleData ? 'Manage / Purge Sample Data' : 'Load Sample Preview Data'}
-            </button>
-          </div>
-        </div>
-
-        {/* SECTION 7: App Version & Mobile Updates */}
-        <div className="bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#E8E2D2]">
-            <div className="flex items-center gap-2 text-[#165B50]">
-              <Smartphone className="w-4 h-4" />
-              <h2 className="font-bold text-xs">7. Mobile App Releases & Updates</h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono-data text-[11px] bg-[#E8F5E9] text-[#2E7D32] px-2 py-0.5 rounded border border-[#C8E6C9] font-bold">
-                Installed: v{APP_VERSION}
-              </span>
-              {checkingRelease ? (
-                <span className="font-mono-data text-[11px] bg-[#E0F2FE] text-[#0369A1] px-2 py-0.5 rounded border border-[#BAE6FD] font-semibold flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  Checking...
-                </span>
-              ) : releaseInfo?.isUpdateAvailable ? (
-                <span className="font-mono-data text-[11px] bg-[#FEF3C7] text-[#92400E] px-2 py-0.5 rounded border border-[#FDE68A] font-bold">
-                  {releaseInfo.tagName} Available
-                </span>
-              ) : releaseInfo ? (
-                <span className="font-mono-data text-[11px] bg-[#E8F5E9] text-[#2E7D32] px-2 py-0.5 rounded border border-[#C8E6C9] font-bold flex items-center gap-1">
-                  <Check className="w-3 h-3" /> Up to Date
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <p className="text-xs text-[#5C6E67] leading-relaxed">
-            AquaPlus Service builds and releases Android APK packages automatically via GitHub Actions. You can check for updates, download the latest APK directly to your phone, or inspect release notes.
-          </p>
-
-          {releaseInfo && (
-            <div className="bg-[#F4F0E6] rounded-lg p-3.5 border border-[#DDD6C5] space-y-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-bold text-[#1B2421]">{releaseInfo.name}</span>
-                  {releaseInfo.publishedDateFormatted && (
-                    <span className="text-[#5C6E67] ml-2 text-[11px]">
-                      (Released {releaseInfo.publishedDateFormatted})
-                    </span>
-                  )}
-                </div>
-                {releaseInfo.isUpdateAvailable ? (
-                  <span className="text-[11px] font-bold text-[#C25E00] bg-[#FFEDD5] px-2 py-0.5 rounded border border-[#FED7AA]">
-                    New version available
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-semibold text-[#165B50] bg-[#E6F4F1] px-2 py-0.5 rounded border border-[#B2DFDB]">
-                    Installed version matches latest release
-                  </span>
-                )}
-              </div>
-
-              {releaseInfo.apkFileName && (
-                <div className="text-[11px] text-[#5C6E67] flex items-center gap-2">
-                  <span className="font-mono-data text-[#1B2421] font-medium">{releaseInfo.apkFileName}</span>
-                  <span>•</span>
-                  <span>{releaseInfo.apkSizeFormatted}</span>
-                </div>
-              )}
-            </div>
-          )}
 
           {releaseCheckError && (
-            <div className="bg-[#FEF2F2] rounded-lg p-3 border border-[#FCA5A5] text-xs text-[#991B1B] flex items-center justify-between">
-              <span>{releaseCheckError}</span>
-              <button
-                type="button"
-                onClick={checkReleaseStatus}
-                disabled={checkingRelease}
-                className="px-2.5 py-1 bg-[#FAF8F3] hover:bg-[#FEE2E2] text-[#991B1B] font-semibold rounded border border-[#FCA5A5] text-[11px] flex items-center gap-1 transition-colors"
-              >
-                <RefreshCw className={`w-3 h-3 ${checkingRelease ? 'animate-spin' : ''}`} />
-                <span>Retry</span>
+            <div className="flex items-center justify-between gap-2">
+              <p className="field-error">{releaseCheckError}</p>
+              <button type="button" onClick={checkReleaseStatus} disabled={checkingRelease} className="action action-subtle">
+                Retry
               </button>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap gap-2">
             <a
               href={releaseInfo?.apkDownloadUrl || APP_LATEST_RELEASE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3.5 py-2 bg-[#165B50] hover:bg-[#124B42] text-[#FAF8F3] text-xs font-semibold rounded flex items-center gap-1.5 transition-colors shadow-2xs"
+              className="action action-primary"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>
-                {releaseInfo?.isUpdateAvailable
-                  ? `Download Update (${releaseInfo.tagName})`
-                  : 'Download Latest Android APK'}
-              </span>
-              <ExternalLink className="w-3 h-3 opacity-70 ml-0.5" />
+              {releaseInfo?.isUpdateAvailable ? `Download ${releaseInfo.tagName}` : 'Download Android APK'}
             </a>
-
-            <button
-              type="button"
-              onClick={checkReleaseStatus}
-              disabled={checkingRelease}
-              className="px-3.5 py-2 bg-[#FAF8F3] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-semibold rounded border border-[#DDD6C5] flex items-center gap-1.5 transition-colors disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#5C6E67] ${checkingRelease ? 'animate-spin' : ''}`} />
-              <span>{checkingRelease ? 'Checking...' : 'Check for Updates'}</span>
+            <button type="button" onClick={checkReleaseStatus} disabled={checkingRelease} className="action">
+              {checkingRelease ? 'Checking...' : 'Check for updates'}
             </button>
-
-            <a
-              href={APP_RELEASES_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-semibold rounded border border-[#DDD6C5] flex items-center gap-1.5 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-[#5C6E67]" />
-              <span>View Releases on GitHub</span>
+            <a href={APP_RELEASES_URL} target="_blank" rel="noopener noreferrer" className="action">
+              GitHub releases
             </a>
-
-            <a
-              href="/download/app.apk"
-              download="AquaPlus-Service.apk"
-              className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-semibold rounded border border-[#DDD6C5] flex items-center gap-1.5 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-[#5C6E67]" />
-              <span>Direct Server APK</span>
+            <a href="/download/app.apk" download="AquaPlus-Service.apk" className="action">
+              Direct server APK
             </a>
           </div>
-        </div>
+        </section>
 
-        {/* SECTION 8: Single-Owner Security Account */}
-        <div className="bg-[#0C231F] text-[#FAF8F3] border border-[#1A3D35] rounded-xl p-5 shadow-2xs space-y-3 text-xs">
-          <div className="flex items-center gap-2 text-[#7EE787] pb-2 border-b border-[#1C3E37]">
-            <ShieldCheck className="w-4 h-4" />
-            <h2 className="font-semibold text-xs font-mono-data uppercase tracking-wider">
-              8. Business Account Security
-            </h2>
+        <section className="sheet-section">
+          <h2 className="sheet-section-title">8. Account security</h2>
+          <div className="sheet-kv">
+            <div className="sheet-kv-row">
+              <span>Active session</span>
+              <strong>{currentUser?.email || 'Authenticated Owner'}</strong>
+            </div>
+            <div className="sheet-kv-row">
+              <span>User UID</span>
+              <strong>{currentUser?.uid || 'guest_owner'}</strong>
+            </div>
+            <div className="sheet-kv-row">
+              <span>Authorized emails</span>
+              <strong>nisanth.t9c@gmail.com · aquaplusrosales@gmail.com · vishaalchinnan@gmail.com</strong>
+            </div>
           </div>
-          <p className="text-[#B4CBC3] leading-relaxed">
-            Only verified business accounts below can sign in. All authorized accounts share the same customer, service, reminder, report, and settings records.
-          </p>
-          <div className="bg-[#174238] p-3 rounded border border-[#23584B] space-y-1 font-mono-data text-[11px] text-[#A9C7BE]">
-            <p>
-              Authorized owner accounts:
-            </p>
-            <p className="text-[#FAF8F3]">nisanth.t9c@gmail.com</p>
-            <p className="text-[#FAF8F3]">aquaplusrosales@gmail.com</p>
-            <p className="text-[#FAF8F3]">vishaalchinnan@gmail.com</p>
-            <p>Signed-in User UID: {currentUser?.uid || 'guest_owner'}</p>
-            <p>Active Session Email: {currentUser?.email || 'Authenticated Owner'}</p>
-            {currentUser && (
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={logOut}
-                  className="px-4 py-2 bg-[#8B1E1E] hover:bg-[#6E1717] text-[#FAF8F3] font-semibold text-xs rounded shadow-2xs flex items-center gap-2 transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+          {currentUser && (
+            <div>
+              <button type="button" onClick={logOut} className="action action-danger-solid">
+                Sign out
+              </button>
+            </div>
+          )}
+        </section>
 
-        {/* Tactile Sticky Save Bar */}
-        <div className="sticky bottom-4 bg-[#FAF8F3]/95 backdrop-blur-md p-4 rounded-xl border border-[#DDD6C5] shadow-lg flex items-center justify-between">
-          <span className="text-xs text-[#5C6E67]">
-            Ensure all parameters are saved before navigating.
-          </span>
-          <button
-            type="submit"
-            disabled={saving}
-            className="px-6 py-2.5 bg-[#C25E00] hover:bg-[#A34F00] text-[#FAF8F3] font-bold text-xs rounded shadow-sm flex items-center gap-2 transition-all active:scale-98 disabled:opacity-50"
-          >
-            <Save className="w-4 h-4 text-[#FFD8B2]" />
-            <span>{saving ? 'Saving...' : 'Save Configuration Sheet'}</span>
+        <div className="sticky bottom-0 py-3 bg-[var(--color-paper)] border-t border-[var(--color-rule)] flex items-center justify-between gap-3">
+          <span className="field-hint">Save changes after editing configuration.</span>
+          <button type="submit" disabled={saving} className="action action-primary">
+            {saving ? 'Saving...' : 'Save settings'}
           </button>
         </div>
       </form>

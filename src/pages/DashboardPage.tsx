@@ -1,33 +1,10 @@
-import React from 'react';
-import {
-  Wrench,
-  Calendar,
-  AlertTriangle,
-  Clock,
-  CheckCircle2,
-  Phone,
-  MessageSquare,
-  Play,
-  ArrowRight,
-  Droplets,
-  Plus,
-  ShieldCheck,
-  ChevronRight,
-  MapPin,
-  ExternalLink,
-  Package,
-  ShoppingBag,
-  Users,
-} from 'lucide-react';
-import { Customer, ServiceRecord, Reminder, MessageAttempt, InventoryItem, getStockStatus } from '../types';
-import {
-  formatDisplayDate,
-  getTodayKolkata,
-  getDaysSinceDate,
-  getDaysUntilDate,
-} from '../utils/dateUtils';
-import { ActiveTab } from '../components/Sidebar';
-import { MobileToday } from '../components/MobileToday';
+import { useState } from 'react';
+import { Check } from 'lucide-react';
+import { type Customer, type ServiceRecord, type Reminder, type MessageAttempt, type InventoryItem, getStockStatus } from '../types';
+import { calculateNextReminderDate, formatDisplayDateTime, getDaysUntilDate, getTodayKolkata } from '../utils/dateUtils';
+import { displayName } from '../utils/displayName';
+import type { ActiveTab } from '../components/Sidebar';
+import { Count, EmptyState, PageHeading } from '../components/OperationsUI';
 
 interface DashboardPageProps {
   customers: Customer[];
@@ -41,9 +18,25 @@ interface DashboardPageProps {
   onOpenCustomerDetail: (customer: Customer) => void;
   onTriggerDailyBatch: () => Promise<void>;
   batchRunning: boolean;
+  onOpenQueue: (view: 'overdue' | 'due_today' | 'upcoming') => void;
 }
 
-export const DashboardPage: React.FC<DashboardPageProps> = ({
+const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const weekday = new Intl.DateTimeFormat('en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+const registerDateFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+const shortDateFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+const workViews = ['Due today', 'Overdue', 'Completed'] as const;
+
+function formatRegisterDate(dateStr?: string | null, includeYear = false): string {
+  if (!dateStr) return '—';
+  const parts = dateStr.split('T')[0].split('-');
+  if (parts.length !== 3) return dateStr;
+  const d = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0));
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return (includeYear ? registerDateFmt : shortDateFmt).format(d);
+}
+
+export function DashboardPage({
   customers,
   serviceRecords,
   reminders,
@@ -55,627 +48,570 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onOpenCustomerDetail,
   onTriggerDailyBatch,
   batchRunning,
-}) => {
+  onOpenQueue,
+}: DashboardPageProps) {
+  const [workView, setWorkView] = useState<(typeof workViews)[number] | null>(null);
   const today = getTodayKolkata();
-  const activeCustomers = customers.filter((c) => c.status === 'active');
-
-  // Customer Map
-  const customerMap = new Map<string, Customer>();
-  customers.forEach((c) => customerMap.set(c.id, c));
-
-  // Key groups
-  const dueTodayReminders = reminders.filter(
-    (r) => r.reminderDate === today && r.status !== 'superseded' && r.status !== 'sent' && r.status !== 'contacted_manually' && r.status !== 'paused'
+  const customerMap = new Map(customers.map(customer => [customer.id, customer]));
+  const activeReminders = reminders.filter(
+    reminder => !['superseded', 'sent', 'contacted_manually', 'paused'].includes(reminder.status)
   );
+  const due = activeReminders.filter(reminder => reminder.reminderDate === today);
+  const overdue = activeReminders
+    .filter(reminder => reminder.reminderDate < today)
+    .sort((a, b) => a.reminderDate.localeCompare(b.reminderDate));
+  const upcomingAll = activeReminders
+    .filter(reminder => reminder.reminderDate > today)
+    .sort((a, b) => a.reminderDate.localeCompare(b.reminderDate));
+  const upcoming = upcomingAll.filter(reminder => getDaysUntilDate(reminder.reminderDate) <= 14);
+  const nextUpcoming = upcomingAll[0];
 
-  const overdueReminders = reminders.filter((r) => {
-    const days = getDaysUntilDate(r.reminderDate);
-    return days < 0 && r.status !== 'superseded' && r.status !== 'sent' && r.status !== 'contacted_manually' && r.status !== 'paused';
-  });
+  const completed = serviceRecords.filter(record => record.serviceDate === today);
+  const doneCount = completed.length;
+  const workload = due.length + overdue.length + doneCount;
+  const hasDueOrOverdue = due.length + overdue.length > 0;
 
-  const dueSoonReminders = reminders.filter((r) => {
-    const days = getDaysUntilDate(r.reminderDate);
-    return days > 0 && days <= 14 && r.status !== 'paused' && r.status !== 'superseded';
-  });
-
-  const todayCompleted = serviceRecords.filter((s) => s.serviceDate === today);
-  const currentMonth = today.slice(0, 7);
-  const thisMonthServices = serviceRecords.filter((s) => s.serviceDate.startsWith(currentMonth));
-  const thisMonthRevenue = thisMonthServices.reduce((sum, s) => sum + (Number(s.totalAmount) || 0), 0);
-
-  const lowStockItems = inventory
-    .filter((item) => getStockStatus(item) === 'out_of_stock' || getStockStatus(item) === 'low_stock')
+  const monthRecords = serviceRecords.filter(record => record.serviceDate.startsWith(today.slice(0, 7)));
+  const stockAlerts = inventory
+    .filter(item => getStockStatus(item) !== 'in_stock')
     .sort((a, b) => a.quantity - b.quantity);
-  const outOfStockCount = lowStockItems.filter((item) => item.quantity <= 0).length;
-
-  // High priority worklist: Overdue first, then Due Today
-  const followUpWorklist = [...overdueReminders, ...dueTodayReminders];
-
-  // Editorial Operational Summary Text
-  let summaryHeadline = 'All Purifier Schedules are Current';
-  if (overdueReminders.length > 0 && dueTodayReminders.length > 0) {
-    summaryHeadline = `${dueTodayReminders.length} Purifier${dueTodayReminders.length > 1 ? 's' : ''} Due Today & ${overdueReminders.length} Overdue`;
-  } else if (overdueReminders.length > 0) {
-    summaryHeadline = `${overdueReminders.length} Purifier${overdueReminders.length > 1 ? 's' : ''} Require Immediate Follow-Up`;
-  } else if (dueTodayReminders.length > 0) {
-    summaryHeadline = `${dueTodayReminders.length} Scheduled Maintenance Visit${dueTodayReminders.length > 1 ? 's' : ''} for Today`;
-  }
+  const currentView = workView ?? (overdue.length ? 'Overdue' : 'Due today');
+  const work = currentView === 'Overdue' ? overdue : due;
+  const recent = [...serviceRecords]
+    .sort((a, b) => b.serviceDate.localeCompare(a.serviceDate) || (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, 4);
+  const lastLogged = recent[0];
+  const recentMessages = [...messageAttempts]
+    .sort((a, b) => b.attemptedAt.localeCompare(a.attemptedAt))
+    .slice(0, 3);
 
   return (
-    <>
-    <MobileToday
-      today={today}
-      overdue={[...overdueReminders].sort((a, b) => a.reminderDate.localeCompare(b.reminderDate))}
-      due={dueTodayReminders}
-      completed={todayCompleted}
-      customers={customerMap}
-      onOpenCustomer={onOpenCustomerDetail}
-      onLogVisit={onOpenRecordService}
-      onOpenQueue={() => setActiveTab('reminders')}
-    />
-    <div className="hidden space-y-8 max-w-7xl md:block">
-      {/* SECTION A: Strong Editorial Welcome & Daily Operational Post */}
-      <section className="bg-[#0C231F] text-[#FAF8F3] rounded-2xl p-6 lg:p-8 shadow-sm border border-[#1A3D35] relative overflow-hidden">
-        {/* Subtle decorative ripple lines */}
-        <div className="absolute right-0 top-0 bottom-0 w-96 opacity-5 pointer-events-none hidden lg:block">
-          <svg viewBox="0 0 300 300" className="w-full h-full stroke-current fill-none">
-            <circle cx="200" cy="150" r="40" strokeWidth="1" />
-            <circle cx="200" cy="150" r="80" strokeWidth="1" />
-            <circle cx="200" cy="150" r="120" strokeWidth="1" />
-            <circle cx="200" cy="150" r="160" strokeWidth="1" />
-          </svg>
+    <div className="today-page">
+      <PageHeading
+        title="Today"
+        detail={`${formatRegisterDate(today, true)} · Madurai`}
+        actions={
+          <button
+            type="button"
+            className="action hidden lg:inline-flex"
+            onClick={onTriggerDailyBatch}
+            disabled={batchRunning}
+          >
+            {batchRunning ? 'Running batch…' : 'Run morning batch'}
+          </button>
+        }
+      />
+
+      {hasDueOrOverdue && (
+        <div className="today-status" aria-label="Operational overview">
+          <div className="today-status-counts">
+            <button
+              type="button"
+              data-kind="due"
+              data-active={due.length > 0 ? 'true' : undefined}
+              aria-pressed={currentView === 'Due today'}
+              onClick={() => setWorkView('Due today')}
+            >
+              <span><Count value={due.length} /></span>
+              <span>due</span>
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              data-kind="overdue"
+              data-active={overdue.length > 0 ? 'true' : undefined}
+              aria-pressed={currentView === 'Overdue'}
+              onClick={() => setWorkView('Overdue')}
+            >
+              <span><Count value={overdue.length} /></span>
+              <span>overdue</span>
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              data-kind="logged"
+              data-active={completed.length > 0 ? 'true' : undefined}
+              aria-pressed={currentView === 'Completed'}
+              onClick={() => setWorkView('Completed')}
+            >
+              <span><Count value={completed.length} /></span>
+              <span>logged</span>
+            </button>
+          </div>
+          {workload > 0 && (
+            <span className="today-status-done">
+              {doneCount} of {workload} done
+            </span>
+          )}
         </div>
+      )}
 
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="space-y-3 max-w-2xl">
-            {/* Context Line */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#86AB9F]">
-              <span className="font-editorial italic text-[#FAF8F3]">Aqua Plus RO Tech</span>
-              <span className="text-[#356155]">·</span>
-              <span className="font-mono-data text-[#A9C7BE]">{formatDisplayDate(today)}</span>
-              <span className="text-[#356155]">·</span>
-              <span>Madurai Service Base</span>
-            </div>
+      <div className="register-actions" role="group" aria-label="Quick actions">
+        <button type="button" onClick={onOpenAddCustomer}>
+          <span>New customer</span>
+          <span className="register-actions-trail" aria-hidden="true">›</span>
+        </button>
+        <button type="button" onClick={() => onOpenQueue('upcoming')}>
+          <span>Upcoming</span>
+          <span className="register-actions-trail">
+            <span>{upcoming.length}</span>
+            <span aria-hidden="true">›</span>
+          </span>
+        </button>
+        <button type="button" onClick={() => setActiveTab('wholesale_sales')}>
+          <span>Wholesale</span>
+          <span className="register-actions-trail" aria-hidden="true">›</span>
+        </button>
+        <button
+          type="button"
+          onClick={onTriggerDailyBatch}
+          disabled={batchRunning}
+          className="lg:hidden"
+        >
+          <span>{batchRunning ? 'Running…' : 'Morning batch'}</span>
+          <span className="register-actions-trail" aria-hidden="true">›</span>
+        </button>
+      </div>
 
-            {/* Editorial Headline */}
-            <h1 className="font-editorial text-2xl lg:text-3xl font-bold tracking-tight text-[#FAF8F3] leading-snug">
-              {summaryHeadline}
-            </h1>
-
-            {/* Natural Operational Prose */}
-            <p className="text-xs lg:text-sm text-[#B4CBC3] leading-relaxed">
-              Serving residential & commercial RO units across Thirunagar, KK Nagar, and Anna Nagar.
-              {overdueReminders.length > 0
-                ? ` Prioritize the ${overdueReminders.length} overdue customer${overdueReminders.length > 1 ? 's' : ''} to prevent membrane scaling from high Madurai borewell TDS.`
-                : ' Water purifier maintenance schedules are performing smoothly across your registered fleet.'}
-            </p>
-
-            {/* Integrated Purposeful Metrics (Asymmetrical, NOT identical cards) */}
-            <div className="pt-2 flex flex-wrap items-center gap-6 text-xs border-t border-[#1C3E37]/80">
-              <div>
-                <span className="text-[11px] text-[#7A9C91] block">Customer Fleet</span>
-                <span className="font-mono-data text-base font-bold text-[#FAF8F3]">
-                  {activeCustomers.length}
-                </span>
-                <span className="text-[10px] text-[#7A9C91] ml-1">active</span>
-              </div>
-
-              <div className="w-px h-7 bg-[#1C3E37]" />
-
-              <div>
-                <span className="text-[11px] text-[#7A9C91] block">Due Today</span>
-                <span className="font-mono-data text-base font-bold text-[#F6D285]">
-                  {dueTodayReminders.length}
-                </span>
-                <span className="text-[10px] text-[#7A9C91] ml-1">calls</span>
-              </div>
-
-              <div className="w-px h-7 bg-[#1C3E37]" />
-
-              <div>
-                <span className="text-[11px] text-[#7A9C91] block">Overdue Follow-up</span>
-                <span
-                  className={`font-mono-data text-base font-bold ${
-                    overdueReminders.length > 0 ? 'text-[#FF8B8B]' : 'text-[#FAF8F3]'
-                  }`}
-                >
-                  {overdueReminders.length}
-                </span>
-                <span className="text-[10px] text-[#7A9C91] ml-1">urgent</span>
-              </div>
-
-              <div className="w-px h-7 bg-[#1C3E37]" />
-
-              <div>
-                <span className="text-[11px] text-[#7A9C91] block">Month Completed</span>
-                <span className="font-mono-data text-base font-bold text-[#9EE8C8]">
-                  ₹{thisMonthRevenue.toLocaleString('en-IN')}
-                </span>
-                <span className="text-[10px] text-[#7A9C91] ml-1">({thisMonthServices.length} visits)</span>
-              </div>
-
-              <div className="w-px h-7 bg-[#1C3E37]" />
-
+      <div className="dispatch-grid">
+        <div className="dispatch-column">
+          <section aria-labelledby="dispatch-work-title">
+            <div className="section-title">
+              <h2 id="dispatch-work-title">Service schedule</h2>
               <button
                 type="button"
-                onClick={() => setActiveTab('inventory')}
-                className="text-left group"
-                title="Open Inventory Management"
+                className="action action-subtle"
+                onClick={() => onOpenQueue(currentView === 'Overdue' ? 'overdue' : 'due_today')}
               >
-                <span className="text-[11px] text-[#7A9C91] group-hover:text-[#FAF8F3] transition-colors block">Stock Alerts</span>
-                <span
-                  className={`font-mono-data text-base font-bold ${
-                    outOfStockCount > 0 ? 'text-[#FF8B8B]' : lowStockItems.length > 0 ? 'text-[#F6D285]' : 'text-[#9EE8C8]'
-                  }`}
-                >
-                  {lowStockItems.length}
-                </span>
-                <span className="text-[10px] text-[#7A9C91] ml-1">
-                  {lowStockItems.length === 0 ? 'healthy' : 'need restock'}
-                </span>
+                Queue →
               </button>
             </div>
-          </div>
 
-          {/* Primary Action Button (Tactile Terracotta/Amber Accent) */}
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <button
-              onClick={() => onOpenRecordService()}
-              className="px-5 py-3 bg-[#C25E00] hover:bg-[#A34F00] text-[#FAF8F3] text-xs font-bold rounded-lg shadow-md transition-all active:scale-98 flex items-center gap-2"
-            >
-              <Wrench className="w-4 h-4 text-[#FFD8B2]" />
-              <span>Record Completed Visit</span>
-            </button>
-
-            <button
-              onClick={onTriggerDailyBatch}
-              disabled={batchRunning}
-              className="px-4 py-3 bg-[#174238] hover:bg-[#1C5044] text-[#FAF8F3] text-xs font-semibold rounded-lg border border-[#265D50] transition-colors flex items-center gap-2 disabled:opacity-50"
-              title="Process automated reminders and compile morning owner report"
-            >
-              <Play className="w-3.5 h-3.5 text-[#7EE787]" />
-              <span>{batchRunning ? 'Running...' : 'Run Morning Batch'}</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Quick Actions 1-Tap Strip */}
-      <section aria-label="Quick Actions" className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#5C6E67] font-mono-data">
-            Quick Actions
-          </h2>
-          <span className="text-[11px] text-[#7A8C84] hidden sm:inline">1-tap daily workflows</span>
-        </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('wholesale_sales')}
-            className="min-h-[56px] px-3 sm:px-4 py-3 bg-[#FAF8F3] hover:bg-[#F4F0E6] border border-[#DDD6C5] hover:border-[#C25E00] rounded-xl text-left flex items-center gap-2.5 sm:gap-3 shadow-2xs transition-all active:scale-[0.99] group"
-          >
-            <div className="w-9 h-9 rounded-lg bg-[#FFF3E6] border border-[#FED7AA] flex items-center justify-center shrink-0">
-              <ShoppingBag className="w-4 h-4 text-[#C25E00]" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-bold text-[#1B2421] group-hover:text-[#0C231F] block leading-tight">
-                Wholesale Sale
-              </span>
-              <span className="text-[11px] text-[#5C6E67] block leading-tight mt-0.5">
-                Technicians & parts
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenRecordService()}
-            className="min-h-[56px] px-3 sm:px-4 py-3 bg-[#FAF8F3] hover:bg-[#F4F0E6] border border-[#DDD6C5] hover:border-[#163830] rounded-xl text-left flex items-center gap-2.5 sm:gap-3 shadow-2xs transition-all active:scale-[0.99] group"
-          >
-            <div className="w-9 h-9 rounded-lg bg-[#EBF7F2] border border-[#C6EAD8] flex items-center justify-center shrink-0">
-              <Wrench className="w-4 h-4 text-[#165B50]" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-bold text-[#1B2421] group-hover:text-[#0C231F] block leading-tight">
-                Record Service
-              </span>
-              <span className="text-[11px] text-[#5C6E67] block leading-tight mt-0.5">
-                Visit & TDS reading
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('inventory')}
-            className="min-h-[56px] px-3 sm:px-4 py-3 bg-[#FAF8F3] hover:bg-[#F4F0E6] border border-[#DDD6C5] hover:border-[#163830] rounded-xl text-left flex items-center gap-2.5 sm:gap-3 shadow-2xs transition-all active:scale-[0.99] group"
-          >
-            <div className="w-9 h-9 rounded-lg bg-[#F4F0E6] border border-[#DDD6C5] flex items-center justify-center shrink-0">
-              <Package className="w-4 h-4 text-[#0C231F]" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-bold text-[#1B2421] group-hover:text-[#0C231F] block leading-tight">
-                Stock & Parts
-              </span>
-              <span className="text-[11px] text-[#5C6E67] block leading-tight mt-0.5">
-                Check & restock
-              </span>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('customers')}
-            className="min-h-[56px] px-3 sm:px-4 py-3 bg-[#FAF8F3] hover:bg-[#F4F0E6] border border-[#DDD6C5] hover:border-[#163830] rounded-xl text-left flex items-center gap-2.5 sm:gap-3 shadow-2xs transition-all active:scale-[0.99] group"
-          >
-            <div className="w-9 h-9 rounded-lg bg-[#F4F0E6] border border-[#DDD6C5] flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4 text-[#163830]" />
-            </div>
-            <div className="min-w-0">
-              <span className="text-xs font-bold text-[#1B2421] group-hover:text-[#0C231F] block leading-tight">
-                Customers
-              </span>
-              <span className="text-[11px] text-[#5C6E67] block leading-tight mt-0.5">
-                Fleet & service log
-              </span>
-            </div>
-          </button>
-        </div>
-      </section>
-
-      {/* SECTION B: Today's Service Rhythm (Chronological Operational Timeline) */}
-      <section className="space-y-3">
-        <div className="flex items-baseline justify-between border-b border-[#E5DEC9] pb-2">
-          <div>
-            <h2 className="font-editorial text-lg font-bold text-[#1B2421]">
-              Today's Service Rhythm
-            </h2>
-            <p className="text-xs text-[#5C6E67]">
-              Chronological operational timeline for {formatDisplayDate(today)}
-            </p>
-          </div>
-          <button
-            onClick={() => setActiveTab('reminders')}
-            className="text-xs text-[#165B50] hover:text-[#0C231F] font-semibold flex items-center gap-1 transition-colors"
-          >
-            <span>Full Queue</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl p-5 shadow-2xs">
-          {dueTodayReminders.length === 0 && todayCompleted.length === 0 ? (
-            <div className="py-6 text-center text-xs text-[#5C6E67] space-y-1">
-              <Clock className="w-5 h-5 mx-auto text-[#8C9B94] mb-1" />
-              <p className="font-semibold text-[#2D3733]">No visits recorded or scheduled for today yet.</p>
-              <p>Completed field visits and scheduled maintenance will appear here chronologically.</p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {/* Scheduled Due Today Items */}
-              {dueTodayReminders.map((rem, idx) => {
-                const cust = customerMap.get(rem.customerId);
-                return (
-                  <div
-                    key={rem.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FAF8F3] p-3.5 rounded-lg border border-[#DDD6C5]"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="font-mono-data text-xs text-[#8C9B94] pt-0.5">
-                        {String(idx + 1).padStart(2, '0')}.
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            onClick={() => cust && onOpenCustomerDetail(cust)}
-                            className="font-bold text-xs text-[#1B2421] hover:text-[#165B50] cursor-pointer"
-                          >
-                            {rem.customerName}
-                          </span>
-                          <span className="text-[11px] text-[#B45309] font-medium font-mono-data">
-                            · Due Today
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[#5C6E67] flex flex-wrap items-center gap-2 mt-0.5">
-                          <span>{rem.customerLocality}</span>
-                          <span>·</span>
-                          <span className="font-mono-data">{rem.customerPhone}</span>
-                          <span>·</span>
-                          <span>{rem.serviceCategory || 'Filter Inspection'}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 self-end sm:self-center">
-                      <a
-                        href={`tel:${rem.customerPhone}`}
-                        className="px-2.5 py-1.5 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#2D3733] text-xs font-medium rounded border border-[#DDD6C5] flex items-center gap-1.5 transition-colors"
-                      >
-                        <Phone className="w-3 h-3 text-[#165B50]" />
-                        <span>Call</span>
-                      </a>
-                      <button
-                        onClick={() => cust && onOpenRecordService(cust)}
-                        className="px-3 py-1.5 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] text-xs font-semibold rounded flex items-center gap-1.5 transition-colors"
-                      >
-                        <Wrench className="w-3 h-3 text-[#7EE787]" />
-                        <span>Log Visit</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Completed Today Items */}
-              {todayCompleted.map((rec) => (
-                <div
-                  key={rec.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#EBF7F2] p-3.5 rounded-lg border border-[#C6EAD8]"
-                >
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="w-4 h-4 text-[#165B50] shrink-0 mt-0.5" />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs text-[#163830]">
-                          {rec.customerName}
-                        </span>
-                        <span className="text-[11px] text-[#165B50] font-medium">
-                          · Completed Today
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#2D5A4C] mt-0.5">
-                        {rec.serviceCategory} · {rec.workPerformed}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="font-mono-data text-xs font-bold text-[#163830] self-end sm:self-center">
-                    ₹{rec.totalAmount} ({rec.paymentStatus})
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* SECTION C & D: Asymmetrical Split — Urgent Worklist vs Recent Audit History */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column (7 cols): Customer Follow-Up Worklist */}
-        <section className="lg:col-span-7 space-y-3">
-          <div className="flex items-baseline justify-between border-b border-[#E5DEC9] pb-2">
-            <div>
-              <h2 className="font-editorial text-lg font-bold text-[#1B2421]">
-                Follow-Up Worklist
-              </h2>
-              <p className="text-xs text-[#5C6E67]">
-                Overdue customers and upcoming maintenance checks
-              </p>
-            </div>
-            <span className="text-xs font-mono-data text-[#5C6E67]">
-              {followUpWorklist.length} pending
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            {followUpWorklist.length === 0 ? (
-              <div className="p-8 bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl text-center text-xs text-[#5C6E67]">
-                No pending customer follow-ups. All registered purifiers are on schedule.
+            {!hasDueOrOverdue ? (
+              <div>
+                <p className="today-nothing">Nothing due today.</p>
+                {(nextUpcoming || lastLogged) && (
+                  <ul className="register-list">
+                    {nextUpcoming && (() => {
+                      const nextCust = customerMap.get(nextUpcoming.customerId);
+                      const nextName = displayName(nextUpcoming.customerName);
+                      const nextPurifier = nextCust?.purifierModel || nextCust?.purifierBrand;
+                      const nextMeta = ['Next upcoming', nextUpcoming.customerLocality, nextPurifier]
+                        .filter(Boolean)
+                        .join(' · ');
+                      return (
+                        <li className="register-row" key={`next-${nextUpcoming.id}`}>
+                          <span className="register-row-id">{nextCust?.customerId || 'Next'}</span>
+                          <div className="register-row-main">
+                            {nextCust ? (
+                              <button
+                                type="button"
+                                className="register-row-title"
+                                onClick={() => onOpenCustomerDetail(nextCust)}
+                              >
+                                {nextName}
+                              </button>
+                            ) : (
+                              <strong className="register-row-title">{nextName}</strong>
+                            )}
+                            <p className="register-row-meta">
+                              {nextCust?.customerId && (
+                                <span className="register-row-inline-id">{nextCust.customerId} · </span>
+                              )}
+                              {nextMeta}
+                            </p>
+                          </div>
+                          <div className="register-row-aside">
+                            <span className="register-row-date">
+                              {formatRegisterDate(nextUpcoming.reminderDate)}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })()}
+                    {lastLogged && (() => {
+                      const lastCust = customerMap.get(lastLogged.customerId);
+                      const lastName = displayName(lastLogged.customerName);
+                      const lastMeta = ['Last logged', lastLogged.serviceCategory].filter(Boolean).join(' · ');
+                      return (
+                        <li className="register-row" key={`last-${lastLogged.id}`}>
+                          <span className="register-row-id">{lastCust?.customerId || 'Last'}</span>
+                          <div className="register-row-main">
+                            {lastCust ? (
+                              <button
+                                type="button"
+                                className="register-row-title"
+                                onClick={() => onOpenCustomerDetail(lastCust)}
+                              >
+                                {lastName}
+                              </button>
+                            ) : (
+                              <strong className="register-row-title">{lastName}</strong>
+                            )}
+                            <p className="register-row-meta">
+                              {lastCust?.customerId && (
+                                <span className="register-row-inline-id">{lastCust.customerId} · </span>
+                              )}
+                              {lastMeta}
+                            </p>
+                          </div>
+                          <div className="register-row-aside">
+                            <span className="register-row-date">
+                              {formatRegisterDate(lastLogged.serviceDate)}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })()}
+                  </ul>
+                )}
               </div>
             ) : (
-              followUpWorklist.slice(0, 6).map((rem) => {
-                const cust = customerMap.get(rem.customerId);
-                const daysUntil = getDaysUntilDate(rem.reminderDate);
-                const isOverdue = daysUntil < 0;
-
-                return (
-                  <div
-                    key={rem.id}
-                    className="p-4 bg-[#FAF8F3] border border-[#E5DEC9] hover:border-[#C5BDAA] rounded-xl transition-all space-y-2.5 shadow-2xs"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            onClick={() => cust && onOpenCustomerDetail(cust)}
-                            className="font-bold text-xs text-[#1B2421] hover:text-[#165B50] cursor-pointer"
-                          >
-                            {rem.customerName}
-                          </span>
-                          <span
-                            className={`text-[10px] font-mono-data font-bold ${
-                              isOverdue ? 'text-[#8B1E1E]' : 'text-[#B45309]'
-                            }`}
-                          >
-                            {isOverdue ? `${Math.abs(daysUntil)}d Overdue` : 'Due Today'}
-                          </span>
-                        </div>
-
-                        <div className="text-[11px] text-[#5C6E67] flex flex-wrap items-center gap-2 mt-0.5">
-                          <span>{rem.customerLocality}</span>
-                          <span>·</span>
-                          <span className="font-mono-data">{rem.customerPhone}</span>
-                          {rem.lastServiceDate && (
-                            <>
-                              <span>·</span>
-                              <span>Last visit: {formatDisplayDate(rem.lastServiceDate)}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {cust?.purifierBrand && (
-                        <div className="text-right text-[11px] text-[#2D3733] font-medium hidden sm:block">
-                          {cust.purifierBrand}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1 border-t border-[#F0EBE0] text-xs">
-                      <div className="flex items-center gap-2">
-                        <a
-                          href={`tel:${rem.customerPhone}`}
-                          className="px-2.5 py-1 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#2D3733] rounded text-[11px] font-medium flex items-center gap-1 border border-[#DDD6C5] transition-colors"
-                        >
-                          <Phone className="w-3 h-3 text-[#165B50]" />
-                          <span>Call</span>
-                        </a>
-
-                        <a
-                          href={`https://wa.me/91${rem.customerPhone.replace(/\D/g, '').slice(-10)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#2D3733] rounded text-[11px] font-medium flex items-center gap-1 border border-[#DDD6C5] transition-colors"
-                        >
-                          <MessageSquare className="w-3 h-3 text-[#165B50]" />
-                          <span>WhatsApp</span>
-                        </a>
-                      </div>
-
+              <>
+                <div className="register-tabs" role="tablist" aria-label="Schedule filter">
+                  {workViews.map(view => {
+                    const count = view === 'Overdue' ? overdue.length : view === 'Completed' ? completed.length : due.length;
+                    const active = currentView === view;
+                    return (
                       <button
-                        onClick={() => cust && onOpenRecordService(cust)}
-                        className="text-xs font-bold text-[#163830] hover:text-[#0C231F] flex items-center gap-1"
+                        type="button"
+                        key={view}
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setWorkView(view)}
                       >
-                        <span>Record Visit</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
+                        <span>{view}</span>
+                        <small>{count}</small>
                       </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
-
-        {/* Right Column (5 cols): Compact Recent Field Records */}
-        <section className="lg:col-span-5 space-y-3">
-          <div className="flex items-baseline justify-between border-b border-[#E5DEC9] pb-2">
-            <div>
-              <h2 className="font-editorial text-lg font-bold text-[#1B2421]">
-                Recent Field Visits
-              </h2>
-              <p className="text-xs text-[#5C6E67]">
-                Completed service tickets & findings
-              </p>
-            </div>
-            <button
-              onClick={() => setActiveTab('service_history')}
-              className="text-xs text-[#165B50] hover:text-[#0C231F] font-semibold"
-            >
-              All Records
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {serviceRecords.length === 0 ? (
-              <div className="p-8 bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl text-center text-xs text-[#5C6E67]">
-                No service records recorded yet.
-              </div>
-            ) : (
-              serviceRecords.slice(0, 5).map((srv) => (
-                <div
-                  key={srv.id}
-                  className="p-3.5 bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl space-y-1.5 shadow-2xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-bold text-xs text-[#1B2421] block">
-                        {srv.customerName}
-                      </span>
-                      <span className="text-[11px] text-[#5C6E67]">
-                        {srv.serviceCategory} · {formatDisplayDate(srv.serviceDate)}
-                      </span>
-                    </div>
-                    <span className="font-mono-data text-xs font-bold text-[#163830]">
-                      ₹{srv.totalAmount}
-                    </span>
-                  </div>
-
-                  {srv.workPerformed && (
-                    <p className="text-[11px] text-[#47544F] line-clamp-1">
-                      {srv.workPerformed}
-                    </p>
-                  )}
-
-                  {srv.technicianNotes && (
-                    <div className="text-[10px] text-[#5C6E67] bg-[#F4F0E6] p-1.5 rounded font-mono-data">
-                      {srv.technicianNotes}
-                    </div>
-                  )}
+                    );
+                  })}
                 </div>
-              ))
-            )}
-          </div>
 
-          {/* Spare Parts Low-Stock Alert Card */}
-          {lowStockItems.length > 0 && (
-            <div className="p-4 bg-[#FFF7ED] border border-[#FDBA74] rounded-xl space-y-3 text-xs shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold text-[#9A3412]">
-                  <Package className="w-4 h-4 text-[#C25E00]" />
-                  <span>Spare Parts Attention ({lowStockItems.length})</span>
-                </div>
+                {currentView === 'Completed' ? (
+                  completed.length ? (
+                    <ul className="register-list">
+                      {completed.map(record => {
+                        const customer = customerMap.get(record.customerId);
+                        const name = displayName(record.customerName);
+                        return (
+                          <li className="register-row" key={record.id}>
+                            <span className="register-row-id">{customer?.customerId || '—'}</span>
+                            <div className="register-row-main">
+                              {customer ? (
+                                <button
+                                  type="button"
+                                  className="register-row-title"
+                                  onClick={() => onOpenCustomerDetail(customer)}
+                                >
+                                  {name}
+                                </button>
+                              ) : (
+                                <strong className="register-row-title">{name}</strong>
+                              )}
+                              <p className="register-row-meta">
+                                {customer?.customerId && (
+                                  <span className="register-row-inline-id">
+                                    {customer.customerId}{record.workPerformed ? ' · ' : ''}
+                                  </span>
+                                )}
+                                {record.workPerformed}
+                              </p>
+                            </div>
+                            <div className="register-row-aside">
+                              <span className="register-row-date">{money.format(record.totalAmount)}</span>
+                              <span className="register-row-meta inline-flex items-center gap-1">
+                                <Check size={14} strokeWidth={1.5} aria-hidden="true" />
+                                <span>{record.paymentStatus}</span>
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <EmptyState
+                      title="No visits logged today"
+                      action={
+                        <button type="button" className="action" onClick={() => onOpenRecordService()}>
+                          Log visit
+                        </button>
+                      }
+                    >
+                      Completed visits for today will appear here.
+                    </EmptyState>
+                  )
+                ) : work.length ? (
+                  <ul className="register-list">
+                    {work.map(reminder => {
+                      const customer = customerMap.get(reminder.customerId);
+                      const phone = reminder.customerPhone.replace(/\D/g, '');
+                      const name = displayName(reminder.customerName);
+                      const purifier = customer?.purifierModel || customer?.purifierBrand;
+                      const meta = [reminder.customerLocality, purifier, reminder.serviceCategory]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const isOverdue = currentView === 'Overdue';
+                      return (
+                        <li className="register-row register-row-today" key={reminder.id}>
+                          <span className="register-row-id">{customer?.customerId || '—'}</span>
+                          <div className="register-row-main">
+                            {customer ? (
+                              <button
+                                className="register-row-title"
+                                type="button"
+                                onClick={() => onOpenCustomerDetail(customer)}
+                              >
+                                {name}
+                              </button>
+                            ) : (
+                              <strong className="register-row-title">{name}</strong>
+                            )}
+                            {(customer?.customerId || meta) && (
+                              <p className="register-row-meta">
+                                {customer?.customerId && (
+                                  <span className="register-row-inline-id">
+                                    {customer.customerId}{meta ? ' · ' : ''}
+                                  </span>
+                                )}
+                                {meta}
+                              </p>
+                            )}
+                          </div>
+                          <div className="register-row-aside">
+                            <span className="register-row-date">
+                              {formatRegisterDate(reminder.reminderDate)}
+                            </span>
+                            <div className="register-row-footer">
+                              {isOverdue && (
+                                <span
+                                  className="stamp-overdue"
+                                  aria-label={`${Math.abs(getDaysUntilDate(reminder.reminderDate))} days overdue`}
+                                >
+                                  OVERDUE
+                                </span>
+                              )}
+                              <div className="register-row-text-actions">
+                                <a
+                                  href={`tel:${reminder.customerPhone}`}
+                                  aria-label={`Call ${name}`}
+                                >
+                                  Call
+                                </a>
+                                {isOverdue && phone && (
+                                  <a
+                                    href={`https://wa.me/${phone.length === 10 ? '91' + phone : phone}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    aria-label={`Open WhatsApp chat with ${name}`}
+                                  >
+                                    WhatsApp
+                                  </a>
+                                )}
+                                {customer && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenRecordService(customer)}
+                                  >
+                                    Log
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="today-nothing">
+                    {currentView === 'Overdue' ? 'No overdue follow-ups.' : 'Nothing due today.'}
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+
+          {recent.length > 0 ? (
+            <section aria-labelledby="dispatch-recent-title">
+              <div className="section-title">
+                <h2 id="dispatch-recent-title">Recent visits</h2>
                 <button
+                  className="action action-subtle"
                   type="button"
-                  onClick={() => setActiveTab('inventory')}
-                  className="text-[11px] font-bold text-[#C25E00] hover:underline flex items-center gap-0.5"
+                  onClick={() => setActiveTab('service_history')}
                 >
-                  <span>Restock</span>
-                  <ChevronRight className="w-3 h-3" />
+                  History →
                 </button>
               </div>
-              <div className="space-y-1.5">
-                {lowStockItems.slice(0, 4).map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 bg-white/80 px-2.5 py-1.5 rounded-lg border border-[#FED7AA]"
-                  >
-                    <span className="font-medium text-[#1B2421] truncate">{item.name}</span>
-                    <span
-                      className={`font-mono-data text-[11px] font-bold shrink-0 ${
-                        item.quantity <= 0 ? 'text-rose-700' : 'text-[#C25E00]'
-                      }`}
-                    >
-                      {item.quantity <= 0 ? 'OUT' : `${item.quantity} left`}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
+              <ul className="register-list">
+                {recent.map(record => {
+                  const customer = customerMap.get(record.customerId);
+                  const name = displayName(record.customerName);
+                  return (
+                    <li className="register-row" key={record.id}>
+                      <span className="register-row-id">{customer?.customerId || '—'}</span>
+                      <div className="register-row-main">
+                        {customer ? (
+                          <button
+                            type="button"
+                            className="register-row-title"
+                            onClick={() => onOpenCustomerDetail(customer)}
+                          >
+                            {name}
+                          </button>
+                        ) : (
+                          <strong className="register-row-title">{name}</strong>
+                        )}
+                        <p className="register-row-meta">
+                          {customer?.customerId && (
+                            <span className="register-row-inline-id">{customer.customerId} · </span>
+                          )}
+                          {record.serviceCategory} · {record.workPerformed}
+                        </p>
+                        {record.technicianNotes && (
+                          <p className="register-row-meta">{record.technicianNotes}</p>
+                        )}
+                      </div>
+                      <div className="register-row-aside">
+                        <span className="register-row-date">
+                          {formatRegisterDate(record.serviceDate)}
+                        </span>
+                        <span className="register-row-meta">{money.format(record.totalAmount)}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : (
+            <p className="today-collapsed-empty">No recent visits logged yet.</p>
           )}
+        </div>
 
-          {/* Quick Field Utilities Banner */}
-          <div className="p-4 bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl space-y-2 text-xs text-[#2D3733]">
-            <span className="font-bold block text-[#1B2421]">Shop Actions</span>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                onClick={onOpenAddCustomer}
-                className="px-3 py-1.5 bg-[#FAF8F3] hover:bg-[#EDE7DA] border border-[#DDD6C5] rounded text-xs font-medium text-[#1B2421] transition-colors"
-              >
-                + Register Customer
-              </button>
-              <button
-                onClick={() => setActiveTab('reminders')}
-                className="px-3 py-1.5 bg-[#FAF8F3] hover:bg-[#EDE7DA] border border-[#DDD6C5] rounded text-xs font-medium text-[#1B2421] transition-colors"
-              >
-                Review Reminders
-              </button>
-              <button
-                onClick={() => setActiveTab('inventory')}
-                className="px-3 py-1.5 bg-[#FAF8F3] hover:bg-[#EDE7DA] border border-[#DDD6C5] rounded text-xs font-medium text-[#1B2421] transition-colors"
-              >
-                Manage Inventory
-              </button>
-              <button
-                onClick={() => setActiveTab('daily_reports')}
-                className="px-3 py-1.5 bg-[#FAF8F3] hover:bg-[#EDE7DA] border border-[#DDD6C5] rounded text-xs font-medium text-[#1B2421] transition-colors"
-              >
-                Morning Digest
-              </button>
+        <aside className="dispatch-column dispatch-rail" aria-label="Activity and stock alerts">
+          <VisitChart today={today} records={serviceRecords} />
+
+          <div className="month-strip tabular-nums">
+            <div>
+              <span>Visits this month</span>
+              <strong><Count value={monthRecords.length} /></strong>
+            </div>
+            <div>
+              <span>Visit value</span>
+              <strong>
+                {money.format(monthRecords.reduce((sum, record) => sum + (Number(record.totalAmount) || 0), 0))}
+              </strong>
+            </div>
+            <div>
+              <span>Active customers</span>
+              <strong><Count value={customers.filter(customer => customer.status === 'active').length} /></strong>
             </div>
           </div>
-        </section>
+
+          {stockAlerts.length > 0 ? (
+            <section aria-labelledby="stock-alert-title">
+              <div className="section-title">
+                <h2 id="stock-alert-title">Stock alerts</h2>
+                <button
+                  type="button"
+                  className="action action-subtle"
+                  onClick={() => setActiveTab('inventory')}
+                >
+                  Stock →
+                </button>
+              </div>
+              <ul className="rail-list">
+                {stockAlerts.slice(0, 4).map(item => (
+                  <li key={item.id}>
+                    <span>{item.name}</span>
+                    <span className="rail-status" data-tone={item.quantity > 0 ? 'warn' : 'danger'}>
+                      {item.quantity > 0 ? `${item.quantity} left` : 'Out of stock'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : (
+            <p className="today-collapsed-empty">
+              {inventory.length ? 'All spare parts in stock.' : 'No stock items yet.'}
+            </p>
+          )}
+
+          {recentMessages.length > 0 && (
+            <section aria-labelledby="message-activity-title">
+              <div className="section-title">
+                <h2 id="message-activity-title">Message activity</h2>
+              </div>
+              <ul className="rail-list">
+                {recentMessages.map(attempt => (
+                  <li key={attempt.id}>
+                    <div>
+                      <strong>{displayName(attempt.customerName)}</strong>
+                      <p>{formatDisplayDateTime(attempt.attemptedAt)}</p>
+                    </div>
+                    <span
+                      className="rail-status"
+                      data-tone={
+                        attempt.status === 'failed' || attempt.providerDeliveryStatus === 'failed'
+                          ? 'danger'
+                          : attempt.status === 'success'
+                            ? 'ok'
+                            : 'warn'
+                      }
+                    >
+                      {attempt.providerDeliveryStatus || attempt.status.replaceAll('_', ' ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
       </div>
     </div>
-    </>
   );
-};
+}
+
+function VisitChart({ today, records }: { today: string; records: ServiceRecord[] }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const dates = Array.from({ length: 7 }, (_, index) => (index === 6 ? today : calculateNextReminderDate(today, index - 6)));
+  const counts = new Map(dates.map(date => [date, 0]));
+  records.forEach(record => {
+    if (counts.has(record.serviceDate)) counts.set(record.serviceDate, counts.get(record.serviceDate)! + 1);
+  });
+  const current = selected && counts.has(selected) ? selected : today;
+  const maximum = Math.max(1, ...counts.values());
+
+  return (
+    <section className="visit-chart" aria-labelledby="visit-chart-title">
+      <div className="section-title">
+        <div>
+          <h2 id="visit-chart-title">Visit activity</h2>
+          <p>Last 7 days</p>
+        </div>
+        <span aria-live="polite">
+          <strong>{counts.get(current) ?? 0}</strong> on {formatRegisterDate(current, true)}
+        </span>
+      </div>
+      <div className="chart-bars" aria-label="Select a day to view its visit count">
+        {dates.map(date => {
+          const count = counts.get(date) ?? 0;
+          return (
+            <button
+              key={date}
+              type="button"
+              aria-pressed={current === date}
+              onClick={() => setSelected(date)}
+              aria-label={`${formatRegisterDate(date, true)}, ${count} visits`}
+            >
+              <span className="chart-track">
+                <span style={{ height: `max(4px, ${(count / maximum) * 100}%)` }} />
+              </span>
+              <span>{weekday.format(new Date(`${date}T12:00:00+05:30`))}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

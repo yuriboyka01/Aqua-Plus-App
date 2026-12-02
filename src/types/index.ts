@@ -75,10 +75,10 @@ export interface ServiceRecord {
   totalAmount: number;
   paymentStatus: PaymentStatus;
   technicianNotes?: string;
-  recommendedIntervalDays: number;
-  calculatedNextReminderDate: string; // YYYY-MM-DD
-  nextReminderDate: string; // YYYY-MM-DD (actual or manual override)
-  isDateOverridden: boolean;
+  recommendedIntervalDays?: number;
+  calculatedNextReminderDate?: string; // YYYY-MM-DD
+  nextReminderDate?: string; // YYYY-MM-DD (actual or manual override)
+  isDateOverridden?: boolean;
   internalNotes?: string;
   isSampleData?: boolean;
   ownerId: string;

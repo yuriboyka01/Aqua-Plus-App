@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "AquaPlus Service",
-  "short_name": "AquaPlus",
+  "name": "Aqua Plus RO Tech",
+  "short_name": "Aqua Plus RO Tech",
   "description": "Service visits and maintenance reminders for Aqua Plus RO Tech.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#FAF8F3",
-  "theme_color": "#0C231F",
+  "background_color": "#F4F7FA",
+  "theme_color": "#101D2B",
   "icons": [
     {
       "src": "/icons/icon-192.png",

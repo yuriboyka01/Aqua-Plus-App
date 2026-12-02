@@ -23,6 +23,16 @@ export default defineConfig(() => {
     resolve: {
       alias: { '@': projectDirectory },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [{ name: 'firebase-query', test: /[\\/]node_modules[\\/]re2js[\\/]/ }],
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

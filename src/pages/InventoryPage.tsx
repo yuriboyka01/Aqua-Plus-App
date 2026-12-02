@@ -1,39 +1,17 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import {
-  Package,
-  Plus,
-  Camera,
-  Search,
-  Filter,
-  AlertTriangle,
-  AlertCircle,
-  CheckCircle2,
-  Edit2,
-  Trash2,
-  Layers,
-  ArrowUpDown,
-  MapPin,
-  TrendingUp,
-  Boxes,
-  IndianRupee,
-  ShieldCheck,
-  ChevronRight,
-  Minus,
-  Download,
-  ShoppingBag,
-} from 'lucide-react';
+import React, { lazy, Suspense, useState, useMemo, useEffect } from 'react';
+import { Camera, Download, Edit2, Ellipsis, Minus, Plus, ShoppingBag, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
   InventoryItem,
-  InventoryCategory,
   INVENTORY_CATEGORIES,
   INVENTORY_CATEGORY_LABELS,
-  StockStatus,
   getStockStatus,
-  STOCK_STATUS_LABELS,
 } from '../types';
 import { InventoryItemModal } from '../components/inventory/InventoryItemModal';
-import { InventoryScanModal } from '../components/inventory/InventoryScanModal';
+import { EmptyState, PageHeading, SearchField } from '../components/OperationsUI';
+const InventoryScanModal = lazy(() => import('../components/inventory/InventoryScanModal').then(module => ({ default: module.InventoryScanModal })));
 import { exportInventoryToCsv } from '../utils/csvExport';
+
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 
 interface InventoryPageProps {
   inventory: InventoryItem[];
@@ -212,490 +190,161 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
     }
   };
 
+  const stockFilterTabs = [
+    ['all', 'All', metrics.totalSkus],
+    ['low_stock', 'Low', metrics.lowStockCount],
+    ['out_of_stock', 'Out', metrics.outOfStockCount],
+  ] as const;
+  const stockGroups = [
+    ['in_stock', 'In stock'],
+    ['low_stock', 'Low stock'],
+    ['out_of_stock', 'Out of stock'],
+  ] as const;
+  const activeFilters = searchTerm.trim() || selectedCategory !== 'all' || selectedStatus !== 'all';
+  const resetFilters = () => {
+    setSearchTerm('');
+    setSelectedCategory('all');
+    setSelectedStatus('all');
+    setSortBy('name');
+  };
+
   return (
-    <div className="mx-auto max-w-7xl space-y-4 md:space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-editorial text-2xl font-bold text-[#1B2421] tracking-tight flex items-center gap-2">
-            <Package className="w-6 h-6 text-[#0C231F]" />
-            <span>Stock</span>
-          </h1>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => exportInventoryToCsv(inventory)}
-            disabled={inventory.length === 0}
-            className="min-h-11 px-3 py-2 bg-white hover:bg-[#FAF8F3] disabled:opacity-40 text-[#1F2421] text-xs font-semibold rounded-lg border border-[#DDD6C5] flex items-center gap-1.5 transition-colors"
-            title="Export inventory to CSV"
-          >
-            <Download className="w-3.5 h-3.5 text-[#5C6E67]" />
-            <span className="hidden sm:inline">CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsScanModalOpen(true)}
-            className="min-h-11 px-3 py-2 bg-[#C25E00] hover:bg-[#A34F00] text-[#FAF8F3] text-xs font-bold rounded-lg shadow-sm flex items-center gap-2 transition-all active:scale-98"
-          >
-            <Camera className="w-4 h-4 text-[#FFD8B2]" />
-            <span>Scan photo</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleOpenAddModal}
-            className="min-h-11 px-3 py-2 bg-[#0C231F] hover:bg-[#163830] text-[#FAF8F3] text-xs font-bold rounded-lg shadow-sm flex items-center gap-2 transition-colors"
-          >
-            <Plus className="w-4 h-4 text-[#7EE787]" />
-            <span>Add Part</span>
-          </button>
-
-          {onOpenWholesaleSales && (
+    <div className="stock-page">
+      <PageHeading
+        title="Stock"
+        detail={<span className="tabular-nums">{rupees.format(metrics.totalProcurementValue)} at cost · {rupees.format(metrics.totalRetailValue)} retail</span>}
+        actions={
+          <>
+            <button type="button" className="action" onClick={() => setIsScanModalOpen(true)}>
+              <Camera size={16} strokeWidth={1.5} /><span className="hidden xs:inline sm:inline">AI photo scan</span><span className="xs:hidden">Scan</span>
+            </button>
+            <button type="button" className="action action-primary" onClick={handleOpenAddModal} aria-label="Add part">
+              <Plus size={16} strokeWidth={1.5} /><span>Add</span>
+            </button>
+            <details className="directory-menu" onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            }} onKeyDown={event => {
+              if (event.key === 'Escape') {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector('summary')?.focus();
+              }
+            }}>
+              <summary className="action min-w-11 min-h-11 px-0" aria-label="More stock actions"><Ellipsis size={18} strokeWidth={1.5} /></summary>
+              <div>
+                {onOpenWholesaleSales && (
+                  <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onOpenWholesaleSales(); }}>
+                    <ShoppingBag size={16} strokeWidth={1.5} /> Wholesale sales
+                  </button>
+                )}
+                <button type="button" disabled={!inventory.length} onClick={event => { event.currentTarget.closest('details')!.open = false; exportInventoryToCsv(inventory); }}>
+                  <Download size={16} strokeWidth={1.5} /> Export CSV
+                </button>
+              </div>
+            </details>
+          </>
+        }
+      />
+      <div className="register-tabs" role="tablist" aria-label="Filter by stock level">
+        {stockFilterTabs.map(([id, label, count]) => {
+          const active = selectedStatus === id;
+          return (
             <button
               type="button"
-              onClick={onOpenWholesaleSales}
-              className="min-h-11 px-3 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] text-xs font-bold rounded-lg border border-[#D5CDBC] shadow-2xs flex items-center gap-2 transition-colors"
-              title="Sell spare parts to technicians in Wholesale Sales"
+              key={id}
+              role="tab"
+              aria-selected={active}
+              data-stock-state={id}
+              onClick={() => setSelectedStatus(id)}
             >
-              <ShoppingBag className="w-4 h-4 text-[#C25E00]" />
-              <span>Wholesale Sale</span>
+              <span>{label}</span>
+              <small>{count}</small>
             </button>
-          )}
-        </div>
+          );
+        })}
       </div>
-
-      {actionError && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-start justify-between gap-2 min-w-0 overflow-hidden">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-            <span className="break-all min-w-0">{actionError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActionError(null)}
-            className="text-xs font-bold text-red-700 hover:underline shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white p-3.5 rounded-xl border border-[#DDD6C5] shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-32 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#5C6E67]" />
-            <input
-              type="search"
-              aria-label="Search parts"
-              placeholder="Search parts or bins"
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              className="min-h-11 w-full rounded-lg border border-[#DDD6C5] bg-[#FAF8F3] pr-3 pl-9 text-sm text-[#1F2421]"
-            />
-          </div>
-          <button
-            type="button"
-            aria-pressed={selectedStatus === 'low_stock'}
-            onClick={() => setSelectedStatus(selectedStatus === 'low_stock' ? 'all' : 'low_stock')}
-            className="min-h-11 shrink-0 rounded-lg border border-[#DDC59F] bg-[#FFF0D7] px-3 text-xs font-semibold text-[#814000] aria-pressed:border-[#163830] aria-pressed:bg-[#163830] aria-pressed:text-white"
-          >
-            Low stock ({metrics.lowStockCount})
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap">
-          {/* Category Dropdown */}
-          <div className="min-w-0 md:w-56">
-            <select
-              aria-label="Part category"
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0C231F] text-[#1F2421]"
-            >
-              <option value="all">All Categories ({inventory.length})</option>
-              {INVENTORY_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {INVENTORY_CATEGORY_LABELS[cat]}
-                </option>
-              ))}
+      <div className="stock-search-tools">
+        <SearchField label="Search parts" placeholder="Search parts, category, bin..." value={searchTerm} onChange={setSearchTerm} />
+        <details className="stock-filter-menu" onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector('summary')?.focus();
+          }
+        }}>
+          <summary className="action min-w-11 min-h-11" aria-label="Inventory filters and sort"><SlidersHorizontal size={16} strokeWidth={1.5} /><span>Filters</span>
+            {(selectedCategory !== 'all' || selectedStatus !== 'all' || sortBy !== 'name') && <i aria-hidden="true" />}
+          </summary>
+          <div className="stock-filters" aria-label="Inventory filters">
+            <select aria-label="Part category" value={selectedCategory} onChange={event => setSelectedCategory(event.target.value)}>
+              <option value="all">All categories</option>
+              {INVENTORY_CATEGORIES.map(category => <option key={category} value={category}>{INVENTORY_CATEGORY_LABELS[category]}</option>)}
+            </select>
+            <select aria-label="Stock status" value={selectedStatus} onChange={event => setSelectedStatus(event.target.value)}>
+              <option value="all">All stock levels</option>
+              {stockGroups.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            <select aria-label="Sort inventory" value={sortBy} onChange={event => setSortBy(event.target.value as typeof sortBy)}>
+              <option value="name">Name A–Z</option><option value="stock_asc">Lowest stock</option><option value="value_desc">Highest value</option>
             </select>
           </div>
-
-          {/* Status Dropdown */}
-          <div className="min-w-0 md:w-44">
-            <select
-              aria-label="Stock status"
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0C231F] text-[#1F2421]"
-            >
-              <option value="all">All Stock Statuses</option>
-              <option value="in_stock">In Stock</option>
-              <option value="low_stock">Low Stock Alerts</option>
-              <option value="out_of_stock">Out of Stock</option>
-            </select>
-          </div>
-
-          {/* Sort Dropdown */}
-          <div className="min-w-0 md:w-44">
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'name' | 'stock_asc' | 'value_desc')}
-              aria-label="Sort inventory"
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0C231F] text-[#1F2421]"
-            >
-              <option value="name">Sort: Name (A-Z)</option>
-              <option value="stock_asc">Sort: Lowest Stock</option>
-              <option value="value_desc">Sort: Highest Value</option>
-            </select>
-          </div>
-        </div>
+        </details>
       </div>
-
-      {/* Inventory Items List / Table */}
-      {filteredItems.length === 0 ? (
-        <div className="bg-white rounded-xl border border-[#DDD6C5] p-12 text-center shadow-xs">
-          <div className="w-12 h-12 mx-auto mb-3 bg-[#FAF8F3] text-[#8B8D8C] rounded-full flex items-center justify-center">
-            <Package className="w-6 h-6" />
-          </div>
-          <h3 className="text-sm font-bold text-[#1F2421] mb-1">No inventory items found</h3>
-          <p className="text-xs text-[#5C6E67] max-w-sm mx-auto mb-4">
-            {searchTerm || selectedCategory !== 'all' || selectedStatus !== 'all'
-              ? 'No items match your active search or filters. Try adjusting your query.'
-              : 'Your stock catalog is currently empty. Add spare parts manually or snap a photo of parts/invoices to get started.'}
-          </p>
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={handleOpenAddModal}
-              className="px-4 py-2 bg-[#0C231F] text-[#FAF8F3] text-xs font-bold rounded-lg shadow-sm"
-            >
-              Add Part
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsScanModalOpen(true)}
-              className="px-4 py-2 bg-[#C25E00] text-[#FAF8F3] text-xs font-bold rounded-lg shadow-sm"
-            >
-              📷 AI Photo Scan
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Desktop Table View (Hidden on mobile) */}
-          <div className="hidden md:block bg-white rounded-xl border border-[#DDD6C5] overflow-hidden shadow-xs">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#FAF8F3] border-b border-[#DDD6C5] text-[11px] font-bold text-[#5C6E67] uppercase tracking-wider">
-                  <th className="py-3 px-4">Item & Location</th>
-                  <th className="py-3 px-3">Category</th>
-                  <th className="py-3 px-3 text-center">Stock Level</th>
-                  <th className="py-3 px-3">Cost / Sell (₹)</th>
-                  <th className="py-3 px-3 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#DDD6C5] text-xs">
-                {filteredItems.map((item) => {
-                  const status = getStockStatus(item);
-                  return (
-                    <tr key={item.id} className="hover:bg-[#FAF8F3]/60 transition-colors">
-                      {/* Name & Location */}
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-[#1F2421]">{item.name}</div>
-                        {item.storageLocation && (
-                          <div className="text-[11px] text-[#5C6E67] flex items-center gap-1 mt-0.5">
-                            <MapPin className="w-3 h-3 text-[#8B8D8C]" />
-                            <span>{item.storageLocation}</span>
-                          </div>
-                        )}
-                        {item.notes && (
-                          <div className="text-[10px] text-[#8B8D8C] line-clamp-1 mt-0.5">
-                            {item.notes}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Category */}
-                      <td className="py-3 px-3">
-                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#EAE6DC] text-[#0C231F]">
-                          {INVENTORY_CATEGORY_LABELS[item.category] || item.category}
-                        </span>
-                      </td>
-
-                      {/* Stock Level with Stepper */}
-                      <td className="py-3 px-3 text-center">
-                        <div className="inline-flex items-center gap-1.5 bg-[#FAF8F3] px-2 py-1 rounded-lg border border-[#DDD6C5]">
-                          <button
-                            type="button"
-                            onClick={() => handleQuickAdjust(item, -1)}
-                            disabled={item.quantity <= 0}
-                            className="p-1 rounded hover:bg-white text-[#5C6E67] disabled:opacity-30 transition-colors"
-                            title="Decrease quantity by 1"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="font-mono-data font-bold text-xs w-8 text-center text-[#1F2421]">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickAdjust(item, 1)}
-                            className="p-1 rounded hover:bg-white text-[#5C6E67] transition-colors"
-                            title="Increase quantity by 1"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                        <div className="text-[10px] text-[#8B8D8C] mt-0.5">
-                          Threshold: {item.lowStockThreshold}
-                        </div>
-                      </td>
-
-                      {/* Pricing */}
-                      <td className="py-3 px-3 font-mono">
-                        <div>
-                          <span className="text-[#5C6E67] text-[10px]">Cost: </span>
-                          <span className="font-bold text-[#1F2421]">₹{item.unitCost}</span>
-                        </div>
-                        <div>
-                          <span className="text-[#5C6E67] text-[10px]">Sell: </span>
-                          <span className="font-bold text-[#0C231F]">₹{item.sellingPrice}</span>
-                        </div>
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3 px-3 text-center">
-                        {status === 'in_stock' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-green-50 text-green-700 border border-green-200">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>In Stock</span>
-                          </span>
-                        )}
-                        {status === 'low_stock' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-[#FFF7ED] text-[#C25E00] border border-[#FDBA74]">
-                            <AlertTriangle className="w-3 h-3" />
-                            <span>Low Stock</span>
-                          </span>
-                        )}
-                        {status === 'out_of_stock' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
-                            <AlertCircle className="w-3 h-3" />
-                            <span>Out of Stock</span>
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditModal(item)}
-                            className="p-1.5 text-[#5C6E67] hover:text-[#0C231F] rounded hover:bg-[#FAF8F3] transition-colors"
-                            title="Edit details"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setItemToDelete(item)}
-                            className="p-1.5 text-[#5C6E67] hover:text-red-600 rounded hover:bg-red-50 transition-colors"
-                            title="Delete item"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Card List View (Visible on small screens) */}
-          <div className="md:hidden space-y-3">
-            {filteredItems.map((item) => {
-              const status = getStockStatus(item);
-              return (
-                <div
-                  key={item.id}
-                  className="bg-white p-4 rounded-xl border border-[#DDD6C5] shadow-xs space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2 min-w-0">
-                    <div className="min-w-0 flex-1">
-                      <div className="break-words text-base font-bold text-[#1F2421]">{item.name}</div>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#EAE6DC] text-[#0C231F]">
-                          {INVENTORY_CATEGORY_LABELS[item.category] || item.category}
-                        </span>
-                        {item.storageLocation && (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#5C6E67]">
-                            <MapPin className="w-3 h-3 text-[#8B8D8C]" />
-                            Bin {item.storageLocation}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Status Badge */}
-                    <div className="shrink-0 space-y-1 text-right">
-                      {status === 'in_stock' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-green-50 text-green-700 border border-green-200">
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>In Stock</span>
-                        </span>
-                      )}
-                      {status === 'low_stock' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-[#FFF7ED] text-[#C25E00] border border-[#FDBA74]">
-                          <AlertTriangle className="w-3 h-3" />
-                          <span>Low</span>
-                        </span>
-                      )}
-                      {status === 'out_of_stock' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
-                          <AlertCircle className="w-3 h-3" />
-                          <span>Out</span>
-                        </span>
-                      )}
-                      <div className="flex items-center bg-[#FAF8F3] px-0.5 rounded-lg border border-[#DDD6C5]">
-                        <button
-                          type="button"
-                          onClick={() => handleQuickAdjust(item, -1)}
-                          disabled={item.quantity <= 0}
-                          aria-label={`Remove one ${item.name}`}
-                          className="min-h-11 min-w-9 p-1.5 rounded hover:bg-white text-[#5C6E67] disabled:opacity-30"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="font-mono-data font-bold text-sm min-w-6 text-center text-[#1F2421]">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleQuickAdjust(item, 1)}
-                          aria-label={`Add one ${item.name}`}
-                          className="min-h-11 min-w-9 p-1.5 rounded hover:bg-white text-[#5C6E67]"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Prices and actions */}
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 pt-1 border-t border-[#F5F2EB]">
-                    <div>
-                      <span className="text-[10px] text-[#5C6E67] block">Cost: ₹{item.unitCost}</span>
-                      <span className="text-xs font-bold text-[#0C231F]">Sell: ₹{item.sellingPrice}</span>
-                    </div>
-
-                    {/* Actions */}
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditModal(item)}
-                        aria-label={`Edit ${item.name}`}
-                        className="min-h-11 p-2 text-[#5C6E67] hover:text-[#0C231F] rounded-lg hover:bg-[#FAF8F3]"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setItemToDelete(item)}
-                        aria-label={`Delete ${item.name}`}
-                        className="min-h-11 p-2 text-[#5C6E67] hover:text-red-600 rounded-lg hover:bg-red-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+      {actionError && <div className="visit-error flex items-start justify-between gap-2" role="alert">
+        <span className="break-all">{actionError}</span><button type="button" className="font-bold" onClick={() => setActionError(null)}>Dismiss</button>
+      </div>}
+      <div className="section-title"><h2>Parts catalog</h2><p className="tabular-nums" aria-live="polite">{filteredItems.length} of {metrics.totalSkus} · {metrics.totalUnits} units</p></div>
+      {filteredItems.length ? <ul className="register-list stock-list">
+        {filteredItems.map(item => {
+          const status = getStockStatus(item);
+          const meta = [INVENTORY_CATEGORY_LABELS[item.category] || item.category, item.storageLocation].filter(Boolean).join(' · ');
+          return <li className="register-row stock-row" key={item.id}>
+            <div className="register-row-main">
+              <strong className="register-row-title">{item.name}</strong>
+              {meta && <p className="register-row-meta">{meta}</p>}
+              <p className="register-row-meta tabular-nums">
+                Cost {rupees.format(item.unitCost || 0)} · Sell {rupees.format(item.sellingPrice || 0)}
+              </p>
+              {item.notes && <p className="register-row-meta stock-note-clamp">{item.notes}</p>}
+            </div>
+            {(status === 'out_of_stock' || status === 'low_stock') && (
+              <div className="register-row-aside">
+                <div className="stock-qty-readout">
+                  {status === 'out_of_stock' && <span className="stamp-overdue">OUT</span>}
+                  {status === 'low_stock' && <span className="stock-low-label">Low</span>}
                 </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        {/* SKUs */}
-        <div className="p-3.5 bg-white rounded-xl border border-[#DDD6C5] shadow-xs">
-          <div className="flex items-center justify-between text-[#5C6E67] mb-1">
-            <span className="text-[11px] font-semibold">Total SKUs</span>
-            <Boxes className="w-4 h-4 text-[#0C231F]" />
-          </div>
-          <div className="text-xl font-bold font-mono-data text-[#1F2421]">{metrics.totalSkus}</div>
-          <div className="text-[10px] text-[#8B8D8C]">Catalog part types</div>
-        </div>
-
-        {/* Total Units */}
-        <div className="p-3.5 bg-white rounded-xl border border-[#DDD6C5] shadow-xs">
-          <div className="flex items-center justify-between text-[#5C6E67] mb-1">
-            <span className="text-[11px] font-semibold">Units in Stock</span>
-            <Package className="w-4 h-4 text-[#0C231F]" />
-          </div>
-          <div className="text-xl font-bold font-mono-data text-[#1F2421]">{metrics.totalUnits}</div>
-          <div className="text-[10px] text-[#8B8D8C]">Available in store</div>
-        </div>
-
-        {/* Stock Value */}
-        <div className="p-3.5 bg-white rounded-xl border border-[#DDD6C5] shadow-xs">
-          <div className="flex items-center justify-between text-[#5C6E67] mb-1">
-            <span className="text-[11px] font-semibold">Inventory Value</span>
-            <IndianRupee className="w-4 h-4 text-[#0C231F]" />
-          </div>
-          <div className="text-xl font-bold font-mono-data text-[#1F2421]">
-            ₹{metrics.totalProcurementValue.toLocaleString('en-IN')}
-          </div>
-          <div className="text-[10px] text-[#8B8D8C]">Procurement cost</div>
-        </div>
-
-        {/* Low Stock Warning (Clickable Filter) */}
-        <button
-          type="button"
-          onClick={() => setSelectedStatus((prev) => (prev === 'low_stock' ? 'all' : 'low_stock'))}
-          className={`p-3.5 rounded-xl border shadow-xs text-left transition-all ${
-            selectedStatus === 'low_stock'
-              ? 'bg-[#FFF7ED] border-[#C25E00] ring-2 ring-[#C25E00]/25'
-              : metrics.lowStockCount > 0
-                ? 'bg-[#FFF7ED] border-[#FDBA74] hover:border-[#C25E00]'
-                : 'bg-white border-[#DDD6C5] hover:border-[#C5BDAA]'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[#C25E00] mb-1">
-            <span className="text-[11px] font-semibold">Low Stock</span>
-            <AlertTriangle className="w-4 h-4 text-[#C25E00]" />
-          </div>
-          <div className="text-xl font-bold font-mono-data text-[#C25E00]">{metrics.lowStockCount}</div>
-          <div className="text-[10px] text-[#8B8D8C]">Click to filter</div>
-        </button>
-
-        {/* Out of Stock Warning (Clickable Filter) */}
-        <button
-          type="button"
-          onClick={() => setSelectedStatus((prev) => (prev === 'out_of_stock' ? 'all' : 'out_of_stock'))}
-          className={`p-3.5 rounded-xl border shadow-xs col-span-2 lg:col-span-1 text-left transition-all ${
-            selectedStatus === 'out_of_stock'
-              ? 'bg-red-50 border-red-500 ring-2 ring-red-500/20'
-              : metrics.outOfStockCount > 0
-                ? 'bg-red-50 border-red-200 hover:border-red-400'
-                : 'bg-white border-[#DDD6C5] hover:border-[#C5BDAA]'
-          }`}
-        >
-          <div className="flex items-center justify-between text-red-600 mb-1">
-            <span className="text-[11px] font-semibold">Out of Stock</span>
-            <AlertCircle className="w-4 h-4 text-red-500" />
-          </div>
-          <div className="text-xl font-bold font-mono-data text-red-600">{metrics.outOfStockCount}</div>
-          <div className="text-[10px] text-[#8B8D8C]">Click to filter</div>
-        </button>
-      </div>
+              </div>
+            )}
+            <div className="register-row-footer stock-row-footer">
+              <div className="quantity-stepper">
+                <button type="button" aria-label={`Decrease ${item.name} quantity`} disabled={item.quantity <= 0} onClick={() => void handleQuickAdjust(item, -1)}><Minus size={15} strokeWidth={1.5} /></button>
+                <output aria-label={`${item.name} quantity`}>{item.quantity}</output>
+                <button type="button" aria-label={`Increase ${item.name} quantity`} onClick={() => void handleQuickAdjust(item, 1)}><Plus size={15} strokeWidth={1.5} /></button>
+              </div>
+              <details className="directory-menu" onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }} onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector('summary')?.focus();
+                }
+              }}>
+                <summary className="action action-subtle min-w-11 min-h-11 px-0" aria-label={`Actions for ${item.name}`}><Ellipsis size={18} strokeWidth={1.5} /></summary>
+                <div>
+                  <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; handleOpenEditModal(item); }}>
+                    <Edit2 size={15} strokeWidth={1.5} /> Edit
+                  </button>
+                  <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; setItemToDelete(item); }}>
+                    <Trash2 size={15} strokeWidth={1.5} /> Delete
+                  </button>
+                </div>
+              </details>
+            </div>
+          </li>;
+        })}
+      </ul> : <EmptyState title={!inventory.length ? 'Your stock catalog is empty' : 'No matching parts'}
+        action={inventory.length ? <button type="button" className="action" onClick={resetFilters}>Clear filters</button>
+          : <button type="button" className="action action-primary" onClick={handleOpenAddModal}><Plus size={16} strokeWidth={1.5} /> Add first part</button>}>
+        {inventory.length && activeFilters ? 'Try another search or change the inventory filters.' : 'Add a part manually or scan a photo of a supplier invoice.'}
+      </EmptyState>}
 
       {/* Add / Edit Modal */}
       <InventoryItemModal
@@ -706,7 +355,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
       />
 
       {/* AI Vision Scanner Modal */}
-      <InventoryScanModal
+      {isScanModalOpen && <Suspense fallback={<div className="modal-loading" role="status">Opening scanner…</div>}><InventoryScanModal
         isOpen={isScanModalOpen}
         onClose={() => setIsScanModalOpen(false)}
         existingInventory={inventory}
@@ -718,32 +367,37 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           setIsScanModalOpen(false);
           handleOpenAddModal();
         }}
-      />
+      /></Suspense>}
 
       {/* Delete Confirmation Dialog */}
       {itemToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0C231F]/65 backdrop-blur-xs">
-          <div className="bg-[#FAF8F3] rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-[#DDD6C5] space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-red-100 text-red-700 rounded-lg">
-                <Trash2 className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#1F2421]">Delete Spare Part</h3>
-                <p className="text-xs text-[#5C6E67]">This action cannot be undone.</p>
+        <div className="sheet-overlay">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-part-title"
+            onKeyDown={event => { if (event.key === 'Escape' && !isDeleting) setItemToDelete(null); }}
+            className="sheet sheet-compact"
+          >
+            <div className="sheet-header">
+              <div className="sheet-header-text">
+                <h3 id="delete-part-title">Delete spare part</h3>
+                <p>This action cannot be undone.</p>
               </div>
             </div>
 
-            <p className="text-xs text-[#1F2421]">
-              Are you sure you want to remove <strong>{itemToDelete.name}</strong> ({itemToDelete.quantity} in stock) from inventory?
-            </p>
+            <div className="sheet-body">
+              <p className="text-[14px] text-[var(--color-ink)] leading-relaxed">
+                Remove <strong>{itemToDelete.name}</strong> ({itemToDelete.quantity} in stock) from inventory?
+              </p>
+            </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="sheet-footer">
               <button
                 type="button"
                 onClick={() => setItemToDelete(null)}
                 disabled={isDeleting}
-                className="px-3 py-1.5 text-xs font-semibold text-[#5C6E67] hover:text-[#1F2421]"
+                className="action"
               >
                 Cancel
               </button>
@@ -751,7 +405,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                 type="button"
                 onClick={handleConfirmDelete}
                 disabled={isDeleting}
-                className="px-4 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-sm"
+                className="action action-danger-solid"
               >
                 {isDeleting ? 'Deleting...' : 'Delete'}
               </button>

@@ -1,496 +1,212 @@
-import React, { useState, useMemo } from 'react';
-import {
-  Users,
-  Search,
-  Filter,
-  Plus,
-  Phone,
-  MessageSquare,
-  Wrench,
-  Download,
-  Archive,
-  RotateCcw,
-  ShieldCheck,
-  Calendar,
-  ChevronRight,
-  ArrowUpDown,
-  CheckCircle2,
-  AlertTriangle,
-} from 'lucide-react';
-import { Customer, ServiceRecord, Reminder } from '../types';
-import { formatDisplayDate, getDaysSinceDate, getDaysUntilDate } from '../utils/dateUtils';
+import { useEffect, useMemo, useState } from 'react';
+import { Archive, ChevronDown, Download, Ellipsis, MapPin, Pencil, Plus, RotateCcw, SlidersHorizontal, Wrench } from 'lucide-react';
+import type { Customer } from '../types';
+import { formatDisplayDate, getDaysUntilDate } from '../utils/dateUtils';
+import { displayName } from '../utils/displayName';
 import { exportCustomersToCsv } from '../utils/csvExport';
-import { MADURAI_LOCALITIES, POPULAR_RO_BRANDS } from '../lib/constants';
+import { MADURAI_LOCALITIES } from '../lib/constants';
+import { EmptyState, PageHeading, SearchField } from '../components/OperationsUI';
 
-interface CustomersPageProps {
+type CustomerView = 'active' | 'archived' | 'all';
+type Maintenance = 'all' | 'overdue' | 'due' | 'paused' | 'unscheduled';
+type SortOrder = 'reminder' | 'service' | 'name';
+interface Props {
   customers: Customer[];
-  serviceRecords: ServiceRecord[];
-  reminders: Reminder[];
   onOpenAddCustomer: () => void;
   onEditCustomer: (customer: Customer) => void;
   onOpenCustomerDetail: (customer: Customer) => void;
   onRecordServiceForCustomer: (customer: Customer) => void;
-  onArchiveToggle: (customer: Customer) => void;
+  onArchiveToggle: (customer: Customer) => Promise<void>;
   initialSearch?: string;
 }
 
-export const CustomersPage: React.FC<CustomersPageProps> = ({
-  customers,
-  serviceRecords,
-  reminders,
-  onOpenAddCustomer,
-  onEditCustomer,
-  onOpenCustomerDetail,
-  onRecordServiceForCustomer,
-  onArchiveToggle,
-  initialSearch = '',
-}) => {
+const views = [['active', 'Active'], ['archived', 'Archived'], ['all', 'All']] as const;
+
+function getMaintenance(customer: Customer): [string, string, Maintenance] {
+  if (customer.remindersPaused) return ['Paused', 'neutral', 'paused'];
+  if (!customer.nextReminderDate) return ['Unscheduled', 'neutral', 'unscheduled'];
+  const days = getDaysUntilDate(customer.nextReminderDate);
+  if (days < 0) return [`${Math.abs(days)}d overdue`, 'danger', 'overdue'];
+  if (days === 0) return ['Due today', 'warn', 'due'];
+  return ['Upcoming', 'ok', 'all'];
+}
+
+export function CustomersPage({ customers, onOpenAddCustomer, onEditCustomer, onOpenCustomerDetail,
+  onRecordServiceForCustomer, onArchiveToggle, initialSearch = '' }: Props) {
   const [search, setSearch] = useState(initialSearch);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('active');
-  const [localityFilter, setLocalityFilter] = useState<string>('all');
-  const [brandFilter, setBrandFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'reminder' | 'service' | 'name'>('reminder');
+  const [view, setView] = useState<CustomerView>('active');
+  const [locality, setLocality] = useState('all');
+  const [brand, setBrand] = useState('all');
+  const [maintenance, setMaintenance] = useState<Maintenance>('all');
+  const [sort, setSort] = useState<SortOrder>('reminder');
+  const [error, setError] = useState('');
+  const [changingId, setChangingId] = useState<string | null>(null);
+  useEffect(() => { setSearch(initialSearch); }, [initialSearch]);
 
-  // Sync with global Navbar search input
-  React.useEffect(() => {
-    setSearch(initialSearch);
-  }, [initialSearch]);
-
-  // Filtered and sorted customers
-  const processedCustomers = useMemo(() => {
-    let list = customers.filter((c) => {
-      if (statusFilter !== 'all' && c.status !== statusFilter) return false;
-      if (localityFilter !== 'all' && c.locality !== localityFilter) return false;
-      if (brandFilter !== 'all') {
-        const brandKey = brandFilter.split(' ')[0].toLowerCase();
-        if (!(c.purifierBrand || '').toLowerCase().includes(brandKey)) return false;
-      }
-
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const matchName = c.fullName.toLowerCase().includes(q);
-        const matchPhone = c.primaryPhone.includes(q) || (c.alternatePhone && c.alternatePhone.includes(q));
-        const matchId = c.customerId.toLowerCase().includes(q);
-        const matchLoc = (c.locality || '').toLowerCase().includes(q);
-        const matchBrand = (c.purifierBrand || '').toLowerCase().includes(q);
-        if (!matchName && !matchPhone && !matchId && !matchLoc && !matchBrand) return false;
-      }
-      return true;
-    });
-
-    list.sort((a, b) => {
-      if (sortBy === 'reminder') {
-        const dateA = a.nextReminderDate || '9999';
-        const dateB = b.nextReminderDate || '9999';
-        return dateA.localeCompare(dateB);
-      }
-      if (sortBy === 'service') {
-        const dateA = a.lastServiceDate || '';
-        const dateB = b.lastServiceDate || '';
-        return dateB.localeCompare(dateA);
-      }
+  const active = customers.filter(customer => customer.status === 'active').length;
+  const localities = [...new Set([...MADURAI_LOCALITIES, ...customers.map(customer => customer.locality).filter(Boolean)])].sort();
+  const brands = [...new Set(customers.map(customer => customer.purifierBrand).filter(Boolean))].sort();
+  const filters = Number(locality !== 'all') + Number(brand !== 'all') + Number(maintenance !== 'all') + Number(sort !== 'reminder');
+  const results = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return customers.filter(customer =>
+      (view === 'all' || customer.status === view) &&
+      (locality === 'all' || customer.locality === locality) &&
+      (brand === 'all' || customer.purifierBrand === brand) &&
+      (maintenance === 'all' || getMaintenance(customer)[2] === maintenance) &&
+      (!query || [customer.fullName, customer.primaryPhone, customer.alternatePhone, customer.customerId, customer.locality, customer.purifierBrand, customer.purifierModel]
+        .some(value => value?.toLowerCase().includes(query)))
+    ).sort((a, b) => {
+      if (sort === 'reminder') return (a.nextReminderDate || '9999').localeCompare(b.nextReminderDate || '9999');
+      if (sort === 'service') return (b.lastServiceDate || '').localeCompare(a.lastServiceDate || '');
       return a.fullName.localeCompare(b.fullName);
     });
+  }, [customers, search, view, locality, brand, maintenance, sort]);
 
-    return list;
-  }, [customers, statusFilter, localityFilter, brandFilter, search, sortBy]);
+  function resetFilters() {
+    setSearch(''); setLocality('all'); setBrand('all'); setMaintenance('all'); setSort('reminder'); setView('active');
+  }
 
-  return (
-    <div className="space-y-6 max-w-7xl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-4 border-b border-[#E5DEC9] pb-4">
-        <div>
-          <h1 className="font-editorial text-2xl font-bold text-[#1B2421]">
-            Customer Directory & Purifier Ledger
-          </h1>
-          <p className="text-xs text-[#5C6E67] mt-0.5">
-            Operational client records, purifier specifications, and recorded reminder consents across Madurai.
-          </p>
+  async function changeArchive(customer: Customer) {
+    setError('');
+    setChangingId(customer.id);
+    try { await onArchiveToggle(customer); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not update this customer.'); }
+    finally { setChangingId(null); }
+  }
+
+  return <div className="directory-page">
+    <PageHeading
+      title="Customers"
+      detail={<>{active} active · {customers.length} total · <span aria-live="polite">{results.length} shown</span></>}
+      actions={
+        <>
+          <button type="button" className="action action-primary" onClick={onOpenAddCustomer}><Plus size={16} strokeWidth={1.5} /><span>New customer</span></button>
+          <details className="directory-menu" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}>
+            <summary className="action min-w-11 min-h-11 px-0" aria-label="More customer actions"><Ellipsis size={18} strokeWidth={1.5} /></summary>
+            <div>
+              <button type="button" disabled={!results.length} onClick={event => { event.currentTarget.closest('details')!.open = false; exportCustomersToCsv(results); }}>
+                <Download size={16} strokeWidth={1.5} /> Export CSV
+              </button>
+            </div>
+          </details>
+        </>
+      }
+    />
+    <div className="directory-tools relative">
+      <SearchField label="Search customers" placeholder="Name, phone, locality or purifier" value={search} onChange={setSearch} />
+      <details className="directory-filters" onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }
+      }}>
+        <summary className="action min-w-11 min-h-11" aria-label="Filters and sort">
+          <SlidersHorizontal size={16} strokeWidth={1.5} />
+          <span className="hidden sm:inline">Filters &amp; sort{filters ? ` (${filters})` : ''}</span>
+          {filters > 0 && <span className="directory-filter-count sm:hidden">{filters}</span>}
+          <ChevronDown size={14} strokeWidth={1.5} className="hidden sm:inline" />
+        </summary>
+        <div className="directory-filter-fields">
+          <label>Locality<select value={locality} onChange={event => setLocality(event.target.value)}>
+            <option value="all">All localities</option>{localities.map(name => <option key={name}>{name}</option>)}
+          </select></label>
+          <label>Purifier brand<select value={brand} onChange={event => setBrand(event.target.value)}>
+            <option value="all">All brands</option>{brands.map(name => <option key={name}>{name}</option>)}
+          </select></label>
+          <label>Maintenance<select value={maintenance} onChange={event => setMaintenance(event.target.value as Maintenance)}>
+            <option value="all">Any status</option><option value="overdue">Overdue</option><option value="due">Due today</option><option value="paused">Paused</option><option value="unscheduled">Unscheduled</option>
+          </select></label>
+          <label>Sort by<select value={sort} onChange={event => setSort(event.target.value as SortOrder)}>
+            <option value="reminder">Next service</option><option value="service">Last visited</option><option value="name">Customer name</option>
+          </select></label>
+          <button type="button" className="action" onClick={resetFilters}>Reset filters</button>
         </div>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => exportCustomersToCsv(processedCustomers)}
-            disabled={processedCustomers.length === 0}
-            className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#2D3733] text-xs font-semibold rounded border border-[#DDD6C5] flex items-center gap-1.5 transition-colors disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5 text-[#5C6E67]" />
-            <span>Export Ledger CSV</span>
-          </button>
-
-          <button
-            onClick={onOpenAddCustomer}
-            className="px-4 py-2 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] text-xs font-bold rounded shadow-sm flex items-center gap-1.5 transition-colors"
-          >
-            <Plus className="w-4 h-4 text-[#7EE787]" />
-            <span>New Customer</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Filter and Control Bar (Clean Segmented Paper Design) */}
-      <div className="bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl p-4 space-y-3 shadow-2xs">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          {/* Search Box */}
-          <div className="md:col-span-5 relative">
-            <Search className="w-4 h-4 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by customer name, phone, locality, brand..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-md focus:outline-none focus:border-[#163830] text-[#1B2421]"
-            />
-          </div>
-
-          {/* Status Selection */}
-          <div className="md:col-span-2">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-md text-[#2D3733]"
-            >
-              <option value="active">Active Purifiers</option>
-              <option value="archived">Archived Accounts</option>
-              <option value="all">All Records</option>
-            </select>
-          </div>
-
-          {/* Locality Selection */}
-          <div className="md:col-span-3">
-            <select
-              value={localityFilter}
-              onChange={(e) => setLocalityFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-md text-[#2D3733]"
-            >
-              <option value="all">All Madurai Localities</option>
-              {MADURAI_LOCALITIES.map((loc) => (
-                <option key={loc} value={loc}>
-                  {loc}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Sort Selection */}
-          <div className="md:col-span-2">
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-md text-[#2D3733]"
-            >
-              <option value="reminder">Sort by Next Due</option>
-              <option value="service">Sort by Last Service</option>
-              <option value="name">Sort by Name</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Brand Quick Links */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E5DEC9] text-xs text-[#5C6E67]">
-          <span>Purifier Brand:</span>
-          <button
-            onClick={() => setBrandFilter('all')}
-            className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
-              brandFilter === 'all'
-                ? 'bg-[#163830] text-[#FAF8F3] font-semibold'
-                : 'bg-[#FAF8F3] text-[#2D3733] hover:bg-[#EDE7DA]'
-            }`}
-          >
-            All
-          </button>
-          {['Aqua Plus RO (Custom)', 'Kent RO', 'Aquaguard (Eureka Forbes)', 'Livpure'].map((b) => (
-            <button
-              key={b}
-              onClick={() => setBrandFilter(b)}
-              className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
-                brandFilter === b
-                  ? 'bg-[#163830] text-[#FAF8F3] font-semibold'
-                  : 'bg-[#FAF8F3] text-[#2D3733] hover:bg-[#EDE7DA]'
-              }`}
-            >
-              {b.split(' ')[0]}
-            </button>
-          ))}
-          {(search || localityFilter !== 'all' || brandFilter !== 'all' || statusFilter !== 'active') && (
-            <button
-              onClick={() => {
-                setSearch('');
-                setStatusFilter('active');
-                setLocalityFilter('all');
-                setBrandFilter('all');
-              }}
-              className="ml-auto text-[11px] font-semibold text-[#165B50] hover:underline"
-            >
-              Reset Filters
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Customer Field Ledger (Clean Table & Card Hybrid) */}
-      <div className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl shadow-2xs overflow-hidden">
-        {processedCustomers.length === 0 ? (
-          <div className="p-12 text-center text-xs text-[#5C6E67] space-y-2">
-            <Users className="w-8 h-8 mx-auto text-[#8C9B94]" />
-            <p className="font-semibold text-[#2D3733]">No customer records matched your query.</p>
-            <p>Try clearing filters or register a new customer in Madurai.</p>
-          </div>
-        ) : (
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E5DEC9] bg-[#F4F0E6] text-[11px] font-mono-data text-[#5C6E67] uppercase tracking-wider">
-                  <th className="py-3 px-4 font-semibold">Ref · Customer</th>
-                  <th className="py-3 px-4 font-semibold">Phone & Locality</th>
-                  <th className="py-3 px-4 font-semibold">Purifier System</th>
-                  <th className="py-3 px-4 font-semibold">Last Visited</th>
-                  <th className="py-3 px-4 font-semibold">Next Scheduled</th>
-                  <th className="py-3 px-4 font-semibold">Consent</th>
-                  <th className="py-3 px-4 text-right font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDE7DA] text-xs">
-                {processedCustomers.map((cust) => {
-                  const daysSince = cust.lastServiceDate ? getDaysSinceDate(cust.lastServiceDate) : null;
-                  const daysUntil = cust.nextReminderDate ? getDaysUntilDate(cust.nextReminderDate) : null;
-                  const isOverdue = daysUntil !== null && daysUntil < 0;
-                  const isDueToday = daysUntil === 0;
-
-                  return (
-                    <tr
-                      key={cust.id}
-                      className="hover:bg-[#F4F0E6]/70 transition-colors group"
-                    >
-                      {/* Customer ID & Name */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-data text-[10px] text-[#5C6E67]">
-                            {cust.customerId}
-                          </span>
-                        </div>
-                        <h3
-                          onClick={() => onOpenCustomerDetail(cust)}
-                          className="font-bold text-[#1B2421] hover:text-[#165B50] cursor-pointer mt-0.5 text-xs"
-                        >
-                          {cust.fullName}
-                        </h3>
-                        {cust.status === 'archived' && (
-                          <span className="text-[10px] text-[#8B1E1E] font-medium block">Archived</span>
-                        )}
-                      </td>
-
-                      {/* Phone & Locality */}
-                      <td className="py-3.5 px-4">
-                        <div className="font-mono-data font-semibold text-[#1B2421]">
-                          {cust.primaryPhone}
-                        </div>
-                        <div className="text-[11px] text-[#5C6E67] mt-0.5">
-                          {cust.locality || 'Madurai'}
-                        </div>
-                      </td>
-
-                      {/* Purifier System */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-medium text-[#1B2421] block">
-                          {cust.purifierBrand}
-                        </span>
-                        {cust.purifierModel && (
-                          <span className="text-[11px] text-[#5C6E67] block truncate max-w-[150px]">
-                            {cust.purifierModel}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Last Service */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono-data text-[#1B2421]">
-                          {formatDisplayDate(cust.lastServiceDate)}
-                        </span>
-                        {daysSince !== null && (
-                          <span className="text-[10px] text-[#5C6E67] block">
-                            {daysSince}d elapsed
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Next Scheduled Due Date */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono-data font-semibold text-[#1B2421] block">
-                          {formatDisplayDate(cust.nextReminderDate)}
-                        </span>
-                        {daysUntil !== null && (
-                          <span
-                            className={`text-[10px] font-mono-data font-bold ${
-                              isOverdue
-                                ? 'text-[#8B1E1E]'
-                                : isDueToday
-                                ? 'text-[#B45309]'
-                                : 'text-[#165B50]'
-                            }`}
-                          >
-                            {isOverdue
-                              ? `${Math.abs(daysUntil)}d Overdue`
-                              : isDueToday
-                              ? 'Due Today!'
-                              : `In ${daysUntil}d`}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Consent (Unboxed Typography) */}
-                      <td className="py-3.5 px-4">
-                        {cust.whatsappConsent ? (
-                          <span className="text-[11px] text-[#165B50] font-medium flex items-center gap-1">
-                            <ShieldCheck className="w-3.5 h-3.5 text-[#165B50]" />
-                            <span>Recorded</span>
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-[#8C9B94] font-normal">
-                            Not captured
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <a
-                            href={`tel:${cust.primaryPhone}`}
-                            className="p-1.5 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#165B50] rounded border border-[#DDD6C5] transition-colors"
-                            title={`Call ${cust.primaryPhone}`}
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-
-                          <button
-                            onClick={() => onRecordServiceForCustomer(cust)}
-                            className="px-2.5 py-1 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] text-[11px] font-bold rounded transition-colors flex items-center gap-1"
-                            title="Record completed service visit"
-                          >
-                            <Wrench className="w-3 h-3 text-[#7EE787]" />
-                            <span>Visit</span>
-                          </button>
-
-                          <button
-                            onClick={() => onOpenCustomerDetail(cust)}
-                            className="px-2.5 py-1 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#2D3733] text-[11px] font-semibold rounded border border-[#DDD6C5] transition-colors"
-                          >
-                            View
-                          </button>
-
-                          <button
-                            onClick={() => onEditCustomer(cust)}
-                            className="p-1 text-[#7A8C84] hover:text-[#163830] rounded transition-colors text-[11px]"
-                            title="Edit customer details"
-                          >
-                            Edit
-                          </button>
-
-                          <button
-                            onClick={() => onArchiveToggle(cust)}
-                            className="p-1 text-[#7A8C84] hover:text-[#8B1E1E] rounded transition-colors text-[11px]"
-                            title={cust.status === 'archived' ? 'Restore customer' : 'Archive customer'}
-                          >
-                            {cust.status === 'archived' ? (
-                              <RotateCcw className="w-3.5 h-3.5 text-[#165B50]" />
-                            ) : (
-                              <Archive className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Mobile Field Cards (md:hidden) */}
-      {processedCustomers.length > 0 && (
-        <div className="md:hidden space-y-3">
-          {processedCustomers.map((cust) => {
-            const daysUntil = cust.nextReminderDate ? getDaysUntilDate(cust.nextReminderDate) : null;
-            const isOverdue = daysUntil !== null && daysUntil < 0;
-            const isDueToday = daysUntil === 0;
-
-            return (
-              <div
-                key={cust.id}
-                className="bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl p-4 shadow-2xs space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div onClick={() => onOpenCustomerDetail(cust)} className="cursor-pointer">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-data text-[10px] text-[#5C6E67] bg-[#F4F0E6] px-1.5 py-0.5 rounded border border-[#E5DEC9]">
-                        {cust.customerId}
-                      </span>
-                      <span className="text-[11px] font-medium text-[#165B50]">
-                        {cust.locality || 'Madurai'}
-                      </span>
-                    </div>
-                    <h3 className="font-bold text-sm text-[#1B2421] mt-1">{cust.fullName}</h3>
-                    <p className="text-[11px] text-[#5C6E67]">
-                      {cust.purifierBrand} {cust.purifierModel ? `· ${cust.purifierModel}` : ''}
-                    </p>
-                  </div>
-
-                  {daysUntil !== null && (
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono-data font-bold shrink-0 ${
-                        isOverdue
-                          ? 'bg-rose-50 text-[#8B1E1E] border border-rose-200'
-                          : isDueToday
-                            ? 'bg-amber-50 text-[#B45309] border border-amber-200'
-                            : 'bg-[#EBF7F2] text-[#165B50] border border-[#C6EAD8]'
-                      }`}
-                    >
-                      {isOverdue
-                        ? `${Math.abs(daysUntil)}d Overdue`
-                        : isDueToday
-                          ? 'Due Today'
-                          : `In ${daysUntil}d`}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] text-[#5C6E67] pt-2 border-t border-[#F0EBE0] font-mono-data">
-                  <span>Last: {formatDisplayDate(cust.lastServiceDate)}</span>
-                  <span>Next: <strong className="text-[#1B2421]">{formatDisplayDate(cust.nextReminderDate)}</strong></span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  <a
-                    href={`tel:${cust.primaryPhone}`}
-                    className="py-2 px-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] rounded-lg border border-[#DDD6C5] text-[11px] font-semibold flex items-center justify-center gap-1"
-                  >
-                    <Phone className="w-3.5 h-3.5 text-[#165B50]" />
-                    <span>Call</span>
-                  </a>
-
-                  <button
-                    onClick={() => onOpenCustomerDetail(cust)}
-                    className="py-2 px-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] text-[#1B2421] rounded-lg border border-[#DDD6C5] text-[11px] font-semibold flex items-center justify-center"
-                  >
-                    Profile
-                  </button>
-
-                  <button
-                    onClick={() => onRecordServiceForCustomer(cust)}
-                    className="py-2 px-2 bg-[#163830] hover:bg-[#0E2822] text-[#FAF8F3] rounded-lg text-[11px] font-bold flex items-center justify-center gap-1"
-                  >
-                    <Wrench className="w-3 h-3 text-[#7EE787]" />
-                    <span>Log Visit</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      </details>
     </div>
-  );
-};
+    <div className="register-tabs" role="tablist" aria-label="Customer account status">
+      {views.map(([id, label]) => {
+        const count = id === 'all' ? customers.length : id === 'active' ? active : customers.length - active;
+        const activeTab = view === id;
+        return <button type="button" key={id} role="tab" aria-selected={activeTab} onClick={() => setView(id)}>
+          <span>{label}</span>
+          <small>{count}</small>
+        </button>;
+      })}
+    </div>
+    {error && <p role="alert" className="visit-error">{error}</p>}
+    {results.length ? <div className="directory-list">
+      <div className="directory-columns" aria-hidden="true"><span>Customer</span><span>Purifier</span><span>Next maintenance</span><span>Actions</span></div>
+      <ul className="register-list">{results.map(customer => {
+        const [state, , maintenanceKind] = getMaintenance(customer);
+        const name = displayName(customer.fullName);
+        const idAndLocality = [customer.customerId, customer.locality].filter(Boolean).join(' · ');
+        const purifier = [customer.purifierBrand, customer.purifierModel].filter(Boolean).join(' · ') || 'Purifier unspecified';
+        const isArchived = customer.status === 'archived';
+        const isPaused = !isArchived && customer.remindersPaused;
+        const isOverdue = !isArchived && !isPaused && maintenanceKind === 'overdue';
+        const isDueToday = !isArchived && !isPaused && maintenanceKind === 'due';
+        const hasScheduledDue = !isArchived && !isPaused && Boolean(customer.nextReminderDate);
+        const showService = isArchived || isPaused || hasScheduledDue;
+        return <li className="register-row directory-row" key={customer.id}>
+          <div className="directory-left">
+            <div className="directory-identity">
+              <button type="button" className="register-row-title" onClick={() => onOpenCustomerDetail(customer)} aria-label={`Open ${name} profile`}>
+                {name}
+              </button>
+              {idAndLocality && <p className="register-row-meta">{idAndLocality}</p>}
+            </div>
+            <p className="register-row-meta directory-purifier">{purifier}</p>
+          </div>
+          <div className="directory-right">
+            <div className="directory-actions">
+              <a className="action action-subtle directory-call" href={`tel:${customer.primaryPhone}`} aria-label={`Call ${name}`} title={customer.primaryPhone}>
+                Call
+              </a>
+              <details className="directory-menu" name="customer-actions" onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }} onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector('summary')?.focus();
+                }
+              }}>
+                <summary className="action min-w-11 min-h-11 px-0" aria-label={`Actions for ${name}`}><Ellipsis size={16} strokeWidth={1.5} /></summary>
+                <div>
+                  <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onOpenCustomerDetail(customer); }}><MapPin size={16} strokeWidth={1.5} /> View profile</button>
+                  <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onRecordServiceForCustomer(customer); }}><Wrench size={16} strokeWidth={1.5} /> Log visit</button>
+                  <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onEditCustomer(customer); }}><Pencil size={16} strokeWidth={1.5} /> Edit customer</button>
+                  <button type="button" disabled={changingId === customer.id} onClick={() => void changeArchive(customer)}>
+                    {customer.status === 'archived' ? <><RotateCcw size={16} strokeWidth={1.5} /> Restore customer</> : <><Archive size={16} strokeWidth={1.5} /> Archive customer</>}
+                  </button>
+                </div>
+              </details>
+            </div>
+            {showService && (
+              <div className="directory-service">
+                {isArchived && <span className="directory-status-muted">Archived</span>}
+                {isPaused && <span className="directory-status-muted">Paused</span>}
+                {isOverdue && <span className="stamp-overdue">{state}</span>}
+                {isDueToday && <span className="directory-status-due">{state}</span>}
+                {hasScheduledDue && customer.nextReminderDate && (
+                  <time dateTime={customer.nextReminderDate}>{formatDisplayDate(customer.nextReminderDate)}</time>
+                )}
+              </div>
+            )}
+          </div>
+        </li>;
+      })}</ul>
+    </div> : <EmptyState title={!customers.length ? 'Your directory is empty' : 'No matching customers'}
+      action={!customers.length ? <button type="button" className="action action-primary" onClick={onOpenAddCustomer}><Plus size={16} strokeWidth={1.5} /> Add customer</button>
+        : <button type="button" className="action" onClick={resetFilters}>Clear filters</button>}>
+      {!customers.length ? 'Register a customer to track their purifier, visits and maintenance dates.' : 'Try a different search or change the account and maintenance filters.'}
+    </EmptyState>}
+  </div>;
+}

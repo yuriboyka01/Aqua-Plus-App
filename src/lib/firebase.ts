@@ -1,5 +1,5 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { app, auth } from './firebaseAuth';
+export { auth, googleProvider } from './firebaseAuth';
 import {
   getFirestore,
   initializeFirestore,
@@ -9,8 +9,6 @@ import {
   getDocFromServer,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 // Keep optional record properties out of Firestore instead of sending undefined values.
 // Enable IndexedDB offline persistence in browser/WebView environments so writes made
@@ -39,8 +37,6 @@ try {
   firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 }
 export const db = firestore;
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
   CREATE = 'create',

@@ -1,23 +1,7 @@
+import { EmptyState, PageHeading, SearchField } from '../components/OperationsUI';
+import { displayName } from '../utils/displayName';
 import React, { useState, useMemo } from 'react';
-import {
-  ShoppingBag,
-  Plus,
-  Minus,
-  Trash2,
-  Search,
-  CheckCircle2,
-  AlertTriangle,
-  Download,
-  User,
-  Phone,
-  Calendar,
-  IndianRupee,
-  Package,
-  Receipt,
-  Sparkles,
-  Check,
-  Clock,
-} from 'lucide-react';
+import { Download, Minus, Plus, Trash2 } from 'lucide-react';
 import {
   InventoryItem,
   WholesaleSale,
@@ -373,166 +357,74 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E5DEC9] pb-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-[#C25E00] font-bold uppercase tracking-wider font-mono-data mb-1">
-            <span>Counter & Wholesale Dispatch</span>
-          </div>
-          <h1 className="font-editorial text-2xl font-bold text-[#1B2421] tracking-tight flex items-center gap-2.5">
-            <ShoppingBag className="w-6 h-6 text-[#0C231F]" />
-            <span>Technician Wholesale Sales</span>
-          </h1>
-          <p className="text-xs text-[#5C6E67] mt-0.5">
-            Fast counter billing with custom per-bill pricing and automatic real-time inventory deduction.
-          </p>
-        </div>
+    <div className="directory-page">
+      <PageHeading
+        title="Wholesale sales"
+        detail={
+          <span className="tabular-nums">
+            {metrics.todayBills} today · {metrics.totalBills} bills · ₹{metrics.collectedAmount.toLocaleString('en-IN')} collected · ₹{metrics.pendingAmount.toLocaleString('en-IN')} pending
+          </span>
+        }
+        actions={
+          <button
+            type="button"
+            onClick={() => exportWholesaleSalesToCsv(filteredSales)}
+            disabled={filteredSales.length === 0}
+            className="action"
+          >
+            <Download size={16} strokeWidth={1.5} />
+            <span>Export CSV</span>
+          </button>
+        }
+      />
 
-        <button
-          type="button"
-          onClick={() => exportWholesaleSalesToCsv(filteredSales)}
-          disabled={filteredSales.length === 0}
-          className="px-3.5 py-2 bg-[#F4F0E6] hover:bg-[#EDE7DA] disabled:opacity-40 text-[#1B2421] text-xs font-semibold rounded-lg border border-[#DDD6C5] flex items-center gap-2 transition-colors self-start sm:self-auto"
-        >
-          <Download className="w-3.5 h-3.5 text-[#165B50]" />
-          <span>Export Wholesale CSV</span>
-        </button>
-      </div>
-
-      {/* KPI Strip */}
-      <section className="bg-[#0C231F] text-[#FAF8F3] rounded-xl p-4 sm:p-5 border border-[#1A3D35] flex flex-wrap items-center justify-between gap-5 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-6 sm:gap-10 text-xs">
-          <div>
-            <span className="text-[11px] text-[#86AB9F] block">Bills Today / Total</span>
-            <span className="font-mono-data text-xl font-bold text-[#FAF8F3]">
-              {metrics.todayBills} <span className="text-sm font-normal text-[#86AB9F]">/ {metrics.totalBills}</span>
-            </span>
-          </div>
-
-          <div className="w-px h-8 bg-[#1C3E37] hidden sm:block" />
-
-          <div>
-            <span className="text-[11px] text-[#86AB9F] block">Parts Dispatched</span>
-            <span className="font-mono-data text-xl font-bold text-[#FAF8F3]">
-              {metrics.totalUnitsSold}
-            </span>
-            <span className="text-[10px] text-[#86AB9F] ml-1.5">units</span>
-          </div>
-
-          <div className="w-px h-8 bg-[#1C3E37] hidden sm:block" />
-
-          <div>
-            <span className="text-[11px] text-[#86AB9F] block">Wholesale Collected</span>
-            <span className="font-mono-data text-xl font-bold text-[#7EE787]">
-              ₹{metrics.collectedAmount.toLocaleString('en-IN')}
-            </span>
-          </div>
-
-          <div className="w-px h-8 bg-[#1C3E37] hidden sm:block" />
-
-          <div>
-            <span className="text-[11px] text-[#86AB9F] block">Pending / Partial</span>
-            <span className="font-mono-data text-xl font-bold text-[#F6D285]">
-              ₹{metrics.pendingAmount.toLocaleString('en-IN')}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Success Toast / Stock Deduction Receipt */}
       {lastResult && (
-        <div
-          role="status"
-          className="p-4 bg-[#EBF7F2] border border-[#A7DFC3] rounded-xl text-xs text-[#0C231F] space-y-2 shadow-xs"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-bold text-sm text-[#125343]">
-              <CheckCircle2 className="w-4 h-4 text-[#16795E] shrink-0" />
-              <span>
-                Bill {lastResult.billNumber} saved for {lastResult.technicianName} — ₹
-                {lastResult.totalAmount.toLocaleString('en-IN')}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setLastResult(null)}
-              className="text-[11px] font-bold text-[#165B50] hover:underline"
-            >
+        <section role="status" className="sheet-section">
+          <div className="section-title">
+            <h2 className="sheet-section-title">
+              Bill {lastResult.billNumber} saved · ₹{lastResult.totalAmount.toLocaleString('en-IN')}
+            </h2>
+            <button type="button" onClick={() => setLastResult(null)} className="action action-subtle">
               Dismiss
             </button>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {lastResult.stockChanges.map((sc) => (
-              <span
-                key={sc.itemId}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-[#C6EAD8] rounded-md font-mono-data text-[11px]"
-              >
-                <Package className="w-3 h-3 text-[#16795E]" />
-                <span>
-                  {sc.itemName}: <strong>-{sc.deducted}</strong> ({sc.previousQuantity} →{' '}
-                  <strong>{sc.newQuantity}</strong> left)
-                </span>
-              </span>
-            ))}
-          </div>
-        </div>
+          <p className="field-hint">
+            {displayName(lastResult.technicianName)} · {lastResult.stockChanges.map(sc => `${sc.itemName}: -${sc.deducted} (${sc.newQuantity} left)`).join(' · ')}
+          </p>
+        </section>
       )}
 
-      {/* Main Split Workspace: Quick Sale Builder (Left) + Spare Parts Tap Grid (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT: Tap-to-Add Spare Parts Picker */}
-        <div className="lg:col-span-7 bg-white border border-[#E5DEC9] rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="font-editorial text-lg font-bold text-[#1B2421]">
-                1. Tap Spare Parts to Add
-              </h2>
-              <p className="text-[11px] text-[#5C6E67]">
-                Tap any part to add 1 unit to the bill. Stock counts update live from inventory.
-              </p>
-            </div>
-            <span className="text-[11px] font-mono-data text-[#5C6E67] bg-[#FAF8F3] px-2.5 py-1 rounded-md border border-[#E5DEC9]">
-              {filteredParts.length} parts shown
-            </span>
+        <section className="lg:col-span-7 sheet-section" style={{ borderTop: 0, paddingTop: 0 }}>
+          <div className="section-title">
+            <h2 className="sheet-section-title">1. Tap parts to add</h2>
+            <p className="tabular-nums">{filteredParts.length} shown</p>
           </div>
 
-          {/* Search Parts */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={partSearch}
-              onChange={(e) => setPartSearch(e.target.value)}
-              placeholder="Search membrane, spun filter, pump, bin..."
-              className="w-full pl-9 pr-3 py-2.5 text-sm bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl focus:outline-none focus:border-[#0C231F] text-[#1B2421] placeholder:text-[#8C9B94]"
-            />
-          </div>
+          <SearchField
+            label="Search spare parts"
+            placeholder="Search membrane, spun filter, pump, bin..."
+            value={partSearch}
+            onChange={setPartSearch}
+          />
 
-          {/* Category Filter Chips */}
           {availableCategories.length > 1 && (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="register-tabs" role="tablist" aria-label="Filter parts by category">
               <button
                 type="button"
+                role="tab"
+                aria-selected={selectedCategory === 'all'}
                 onClick={() => setSelectedCategory('all')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                  selectedCategory === 'all'
-                    ? 'bg-[#0C231F] text-[#FAF8F3]'
-                    : 'bg-[#F4F0E6] text-[#5C6E67] hover:bg-[#EDE7DA]'
-                }`}
               >
-                All Parts
+                All parts
               </button>
               {availableCategories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
+                  role="tab"
+                  aria-selected={selectedCategory === cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                    selectedCategory === cat
-                      ? 'bg-[#0C231F] text-[#FAF8F3]'
-                      : 'bg-[#F4F0E6] text-[#5C6E67] hover:bg-[#EDE7DA]'
-                  }`}
                 >
                   {INVENTORY_CATEGORY_LABELS[cat as keyof typeof INVENTORY_CATEGORY_LABELS] || cat}
                 </button>
@@ -540,78 +432,60 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
             </div>
           )}
 
-          {/* Tap Grid */}
           {filteredParts.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#5C6E67] bg-[#FAF8F3] rounded-xl border border-dashed border-[#DDD6C5]">
-              No matching spare parts found in inventory.
-            </div>
+            <EmptyState title="No matching spare parts">
+              Try another search term or category filter.
+            </EmptyState>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
+            <ul
+              className="register-list max-h-[420px] overflow-y-auto"
+              style={{ borderTop: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)' }}
+            >
               {filteredParts.map((item) => {
                 const draftEntry = draftLines.find((l) => l.itemId === item.id);
                 const selectedQty = draftEntry?.quantity || 0;
-                const remainingAfterBill = Math.max(0, item.quantity - selectedQty);
                 const isOut = item.quantity <= 0;
+                const meta = [
+                  INVENTORY_CATEGORY_LABELS[item.category] || item.category,
+                  item.storageLocation,
+                  `List ₹${(item.sellingPrice || 0).toLocaleString('en-IN')}`,
+                ].filter(Boolean).join(' · ');
 
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    disabled={isOut}
-                    onClick={() => handleAddPart(item)}
-                    className={`text-left p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
-                      isOut
-                        ? 'bg-slate-50 border-slate-200 opacity-55 cursor-not-allowed'
-                        : selectedQty > 0
-                          ? 'bg-[#EBF7F2] border-[#165B50] ring-1 ring-[#165B50] shadow-xs active:scale-[0.99]'
-                          : 'bg-[#FAF8F3] hover:bg-[#F4F0E6] border-[#E5DEC9] hover:border-[#C5BDAA] active:scale-[0.99]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-bold text-[#1B2421] leading-snug line-clamp-2">
+                  <li key={item.id} className="register-row">
+                    <div className="register-row-main">
+                      <button
+                        type="button"
+                        disabled={isOut}
+                        onClick={() => handleAddPart(item)}
+                        className="register-row-title disabled:opacity-45"
+                      >
                         {item.name}
-                      </span>
+                      </button>
+                      <p className="register-row-meta tabular-nums">{meta}</p>
+                    </div>
+                    <div className="register-row-aside">
+                      {isOut ? (
+                        <span className="stamp-overdue">OUT</span>
+                      ) : (
+                        <span className="register-row-date">{item.quantity} left</span>
+                      )}
                       {selectedQty > 0 && (
-                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#0C231F] text-[#7EE787] font-mono-data text-[11px] font-bold">
-                          ×{selectedQty}
-                        </span>
+                        <strong className="text-[13px] font-bold text-[var(--color-accent)] tabular-nums">
+                          ×{selectedQty} added
+                        </strong>
                       )}
                     </div>
-
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span
-                        className={`font-mono-data font-bold px-2 py-0.5 rounded ${
-                          isOut
-                            ? 'bg-rose-100 text-rose-700'
-                            : remainingAfterBill <= item.lowStockThreshold
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-white text-[#165B50] border border-[#DDD6C5]'
-                        }`}
-                      >
-                        {isOut ? 'Out of stock' : `${item.quantity} in stock`}
-                      </span>
-                      <span className="font-mono-data text-[#5C6E67] font-semibold">
-                        List: ₹{(item.sellingPrice || 0).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  </button>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
-        </div>
+        </section>
 
-        {/* RIGHT: Quick Sale Bill Form */}
-        <form
-          onSubmit={handleSubmitSale}
-          noValidate
-          className="lg:col-span-5 bg-white border border-[#E5DEC9] rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-editorial text-lg font-bold text-[#1B2421] flex items-center gap-2">
-              <Receipt className="w-5 h-5 text-[#C25E00]" />
-              <span>2. Quick Sale Bill</span>
-            </h2>
+        <form onSubmit={handleSubmitSale} noValidate className="lg:col-span-5 sheet-section" style={{ borderTop: 0, paddingTop: 0 }}>
+          <div className="section-title">
+            <h2 className="sheet-section-title">2. Quick sale bill</h2>
             {draftLines.length > 0 && (
               <button
                 type="button"
@@ -620,7 +494,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
                   setUseCustomTotal(false);
                   setCustomTotalInput('');
                 }}
-                className="text-[11px] font-semibold text-rose-600 hover:underline"
+                className="action action-subtle text-[var(--color-stamp-red)]"
               >
                 Clear bill
               </button>
@@ -628,24 +502,15 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
           </div>
 
           {formError && (
-            <div
-              ref={formErrorRef}
-              role="alert"
-              className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2"
-            >
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{formError}</span>
-            </div>
+            <p ref={formErrorRef} role="alert" className="field-error">
+              {formError}
+            </p>
           )}
 
-          {/* Technician Details */}
-          <div className="space-y-3">
-            <div>
-              <label className="block text-[11px] font-bold text-[#2D3733] mb-1">
-                Technician / Buyer Name *
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="grid gap-3">
+            <div className="field">
+              <label className="field">
+                <span className="field-label">Technician / buyer name *</span>
                 <input
                   ref={technicianInputRef}
                   type="text"
@@ -655,12 +520,11 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
                     if (formError) setFormError(null);
                   }}
                   placeholder="e.g. Karthik, Mani RO Tech..."
-                  className="w-full pl-9 pr-3 py-2.5 text-sm bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl focus:outline-none focus:border-[#0C231F]"
                 />
-              </div>
+              </label>
 
               {recentTechnicians.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-2">
+                <div className="flex flex-wrap gap-1.5 pt-1">
                   {recentTechnicians.map((tech) => (
                     <button
                       key={tech.name}
@@ -669,359 +533,265 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
                         setTechnicianName(tech.name);
                         if (tech.phone) setTechnicianPhone(tech.phone);
                       }}
-                      className="px-2 py-1 text-[11px] bg-[#F4F0E6] hover:bg-[#E5DEC9] text-[#1B2421] rounded-md border border-[#DDD6C5] transition-colors"
+                      className="action"
+                      style={{ minHeight: 36, fontSize: 12, paddingInline: 10 }}
                     >
-                      {tech.name}
+                      {displayName(tech.name)}
                     </button>
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-bold text-[#2D3733] mb-1">
-                  Phone (Optional)
-                </label>
-                <div className="relative">
-                  <Phone className="w-3.5 h-3.5 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="tel"
-                    value={technicianPhone}
-                    onChange={(e) => setTechnicianPhone(e.target.value)}
-                    placeholder="98421..."
-                    className="w-full pl-8 pr-2.5 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl focus:outline-none focus:border-[#0C231F]"
-                  />
-                </div>
-              </div>
+            <div className="field-row">
+              <label className="field">
+                <span className="field-label">Phone <span className="field-optional">Optional</span></span>
+                <input
+                  type="tel"
+                  value={technicianPhone}
+                  onChange={(e) => setTechnicianPhone(e.target.value)}
+                  placeholder="98421..."
+                />
+              </label>
 
-              <div>
-                <label className="block text-[11px] font-bold text-[#2D3733] mb-1">
-                  Sale Date
-                </label>
-                <div className="relative">
-                  <Calendar className="w-3.5 h-3.5 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="date"
-                    value={saleDate}
-                    onChange={(e) => setSaleDate(e.target.value)}
-                    className="w-full pl-8 pr-2.5 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl focus:outline-none focus:border-[#0C231F]"
-                  />
-                </div>
-              </div>
+              <label className="field">
+                <span className="field-label">Sale date</span>
+                <input
+                  type="date"
+                  value={saleDate}
+                  onChange={(e) => setSaleDate(e.target.value)}
+                />
+              </label>
             </div>
           </div>
 
-          {/* Selected Spare Parts Cart */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold text-[#2D3733]">
-              <span>Selected Parts ({totalUnitsInBill} units)</span>
-              <span className="text-[#5C6E67] font-normal">Edit price per item or total below</span>
+          <section className="sheet-section">
+            <div className="section-title">
+              <span className="field-label">Selected parts ({totalUnitsInBill} units)</span>
+              <span className="field-hint">Edit unit price or total</span>
             </div>
 
             {resolvedDraftItems.length === 0 ? (
-              <div className="p-5 text-center text-xs text-[#5C6E67] bg-[#FAF8F3] rounded-xl border border-dashed border-[#DDD6C5]">
-                Tap parts in the catalog to add them to this bill.
-              </div>
+              <p className="field-hint">Tap parts in the catalog to add them to this bill.</p>
             ) : (
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              <ul
+                className="register-list max-h-60 overflow-y-auto"
+                style={{ borderTop: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)' }}
+              >
                 {resolvedDraftItems.map(({ inv, quantity, unitPrice, lineTotal }) => (
-                  <div
-                    key={inv.id}
-                    className="p-2.5 bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl space-y-2"
-                  >
+                  <li key={inv.id} className="py-2.5 grid gap-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#1B2421] truncate">{inv.name}</p>
-                        <p className="text-[10px] font-mono-data text-[#5C6E67]">
-                          Stock: {inv.quantity} → {inv.quantity - quantity} after sale
+                        <strong className="register-row-title">{inv.name}</strong>
+                        <p className="register-row-meta tabular-nums">
+                          Stock: {inv.quantity} → {inv.quantity - quantity} left
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleRemoveLine(inv.id)}
-                        className="p-1 text-[#8C9B94] hover:text-rose-600 transition-colors"
-                        title="Remove item"
+                        className="action action-subtle"
+                        aria-label={`Remove ${inv.name}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 size={15} strokeWidth={1.5} />
                       </button>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      {/* Stepper */}
-                      <div className="inline-flex items-center bg-white border border-[#DDD6C5] rounded-lg">
+                      <div className="quantity-stepper">
                         <button
                           type="button"
                           onClick={() => handleStepQuantity(inv.id, -1)}
-                          className="p-1.5 text-[#1B2421] hover:bg-[#F4F0E6] rounded-l-lg"
                           aria-label={`Decrease ${inv.name}`}
                         >
-                          <Minus className="w-3.5 h-3.5" />
+                          <Minus size={14} strokeWidth={1.5} />
                         </button>
-                        <span className="px-2.5 font-mono-data text-xs font-bold text-[#1B2421]">
-                          {quantity}
-                        </span>
+                        <output>{quantity}</output>
                         <button
                           type="button"
                           onClick={() => handleStepQuantity(inv.id, 1)}
                           disabled={quantity >= inv.quantity}
-                          className="p-1.5 text-[#1B2421] hover:bg-[#F4F0E6] disabled:opacity-40 rounded-r-lg"
                           aria-label={`Increase ${inv.name}`}
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus size={14} strokeWidth={1.5} />
                         </button>
                       </div>
 
-                      {/* Custom Unit Price */}
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-[#5C6E67]">₹/unit</span>
-                        <input
-                          type="number"
-                          min={0}
-                          step="1"
-                          value={unitPrice}
-                          onChange={(e) => handleSetLinePrice(inv.id, e.target.value)}
-                          className="w-20 px-2 py-1 text-xs font-mono-data font-bold text-right bg-white border border-[#DDD6C5] rounded-lg focus:outline-none focus:border-[#0C231F]"
-                        />
-                        <span className="font-mono-data text-xs font-bold text-[#0C231F] min-w-[54px] text-right">
+                      <div className="flex items-center gap-2">
+                        <label className="field w-24">
+                          <input
+                            type="number"
+                            aria-label={`Unit price for ${inv.name}`}
+                            min={0}
+                            step="1"
+                            value={unitPrice}
+                            onChange={(e) => handleSetLinePrice(inv.id, e.target.value)}
+                          />
+                        </label>
+                        <strong className="text-[14px] font-bold text-[var(--color-ink)] tabular-nums min-w-[56px] text-right">
                           ₹{lineTotal.toLocaleString('en-IN')}
-                        </span>
+                        </strong>
                       </div>
                     </div>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
-          </div>
+          </section>
 
-          {/* Custom Price Per Bill + Payment Status */}
-          <div className="p-3.5 bg-[#F4F0E6] border border-[#E5DEC9] rounded-xl space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#5C6E67]">Items Subtotal</span>
-              <span className="font-mono-data font-semibold text-[#1B2421]">
-                ₹{calculatedSubtotal.toLocaleString('en-IN')}
-              </span>
+          <section className="sheet-section">
+            <div className="sheet-kv">
+              <div className="sheet-kv-row">
+                <span>Items subtotal</span>
+                <strong>₹{calculatedSubtotal.toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="sheet-kv-row">
+                <span>Final bill total</span>
+                <strong className="text-[17px]">₹{finalBillAmount.toLocaleString('en-IN')}</strong>
+              </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1B2421] cursor-pointer">
+            <label className="field-check">
+              <input
+                type="checkbox"
+                checked={useCustomTotal}
+                onChange={(e) => handleToggleCustomTotal(e.target.checked)}
+              />
+              <span>Use custom price for this bill</span>
+            </label>
+
+            {useCustomTotal && (
+              <label className="field">
+                <span className="field-label">Custom bill total (₹)</span>
                 <input
-                  type="checkbox"
-                  checked={useCustomTotal}
-                  onChange={(e) => handleToggleCustomTotal(e.target.checked)}
-                  className="rounded border-[#C5BDAA] text-[#0C231F] focus:ring-[#0C231F]"
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={customTotalInput}
+                  onChange={(e) => setCustomTotalInput(e.target.value)}
+                  placeholder="0"
                 />
-                <span>Use custom price for this bill</span>
               </label>
+            )}
 
-              {useCustomTotal && (
-                <div className="relative w-32">
-                  <IndianRupee className="w-3.5 h-3.5 text-[#5C6E67] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="number"
-                    min={0}
-                    step="1"
-                    value={customTotalInput}
-                    onChange={(e) => setCustomTotalInput(e.target.value)}
-                    placeholder="0"
-                    className="w-full pl-7 pr-2.5 py-1.5 text-sm font-mono-data font-bold text-right bg-white border border-[#0C231F] rounded-lg focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="pt-2 border-t border-[#DDD6C5] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#1B2421]">Final Bill Total</span>
-              <span className="font-mono-data text-xl font-bold text-[#0C231F]">
-                ₹{finalBillAmount.toLocaleString('en-IN')}
-              </span>
-            </div>
-
-            {/* Payment Status Pills */}
-            <div className="grid grid-cols-3 gap-1.5 pt-1">
+            <div className="register-tabs" role="radiogroup" aria-label="Payment status">
               {(['Paid', 'Pending', 'Partial'] as PaymentStatus[]).map((status) => (
                 <button
                   key={status}
                   type="button"
+                  role="radio"
+                  aria-checked={paymentStatus === status}
+                  aria-selected={paymentStatus === status}
                   onClick={() => setPaymentStatus(status)}
-                  className={`py-2 rounded-lg text-xs font-bold border transition-all ${
-                    paymentStatus === status
-                      ? status === 'Paid'
-                        ? 'bg-[#0C231F] text-[#7EE787] border-[#0C231F]'
-                        : status === 'Pending'
-                          ? 'bg-[#C25E00] text-white border-[#C25E00]'
-                          : 'bg-amber-600 text-white border-amber-600'
-                      : 'bg-white text-[#5C6E67] border-[#DDD6C5] hover:bg-[#FAF8F3]'
-                  }`}
                 >
                   {status}
                 </button>
               ))}
             </div>
-          </div>
 
-          {/* Optional Note */}
-          <div>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Optional note (e.g. GPay / cash / site reference)..."
-              maxLength={500}
-              className="w-full px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-xl focus:outline-none focus:border-[#0C231F]"
-            />
-          </div>
+            <label className="field">
+              <span className="field-label">Note <span className="field-optional">Optional</span></span>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="e.g. GPay / cash / site reference..."
+                maxLength={500}
+              />
+            </label>
 
-          {formError && (
-            <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-              {formError}
-            </p>
-          )}
-
-          {/* Submit */}
-          <button
-            type="submit"
-            disabled={submitting}
-            className={`w-full py-3 px-4 bg-[#0C231F] hover:bg-[#163830] disabled:opacity-45 text-[#FAF8F3] text-sm font-bold rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99] ${
-              resolvedDraftItems.length === 0 ? 'opacity-75' : ''
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-[#7EE787]" />
-            <span>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="action action-primary w-full"
+            >
               {submitting
-                ? 'Saving Bill & Updating Stock...'
-                : `Complete Sale & Deduct Stock (₹${finalBillAmount.toLocaleString('en-IN')})`}
-            </span>
-          </button>
+                ? 'Saving bill...'
+                : `Complete sale · ₹${finalBillAmount.toLocaleString('en-IN')}`}
+            </button>
+          </section>
         </form>
       </div>
 
-      {/* Wholesale Sales History Ledger */}
-      <section className="bg-white border border-[#E5DEC9] rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <h2 className="font-editorial text-lg font-bold text-[#1B2421]">
-              Recent Technician Wholesale Bills
-            </h2>
-            <p className="text-[11px] text-[#5C6E67]">
-              Every bill automatically deducted from store inventory.
-            </p>
-          </div>
+      <section className="sheet-section">
+        <div className="section-title">
+          <h2 className="sheet-section-title">Recent wholesale bills</h2>
+          <p className="tabular-nums">{filteredSales.length} shown</p>
+        </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#7A8C84] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={ledgerSearch}
-                onChange={(e) => setLedgerSearch(e.target.value)}
-                placeholder="Search technician, bill #, part..."
-                className="w-full sm:w-60 pl-8 pr-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-lg focus:outline-none focus:border-[#0C231F]"
-              />
-            </div>
-
+        <div className="field-row">
+          <SearchField
+            label="Search wholesale bills"
+            placeholder="Technician, bill #, part..."
+            value={ledgerSearch}
+            onChange={setLedgerSearch}
+          />
+          <label className="field">
             <select
+              aria-label="Filter bills by payment status"
               value={ledgerPaymentFilter}
               onChange={(e) => setLedgerPaymentFilter(e.target.value)}
-              className="px-3 py-2 text-xs bg-[#FAF8F3] border border-[#DDD6C5] rounded-lg text-[#1B2421] font-medium focus:outline-none focus:border-[#0C231F]"
             >
-              <option value="all">All Payments</option>
+              <option value="all">All payments</option>
               <option value="Paid">Paid</option>
               <option value="Pending">Pending</option>
               <option value="Partial">Partial</option>
             </select>
-          </div>
+          </label>
         </div>
 
         {filteredSales.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[#5C6E67] bg-[#FAF8F3] rounded-xl border border-dashed border-[#DDD6C5]">
-            No wholesale bills recorded yet. Use the quick sale form above to log your first technician dispatch.
-          </div>
+          <EmptyState title="No wholesale bills recorded">
+            Use the quick sale form above to log your first technician dispatch.
+          </EmptyState>
         ) : (
-          <div className="space-y-2.5">
+          <ul
+            className="register-list"
+            style={{ borderTop: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)' }}
+          >
             {filteredSales.map((sale) => (
-              <div
-                key={sale.id}
-                className="p-3.5 bg-[#FAF8F3] border border-[#E5DEC9] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono-data text-xs font-bold text-[#0C231F] bg-white px-2 py-0.5 rounded border border-[#DDD6C5]">
-                      {sale.billNumber}
-                    </span>
-                    <span className="text-sm font-bold text-[#1B2421]">{sale.technicianName}</span>
-                    {sale.technicianPhone && (
-                      <span className="text-xs font-mono-data text-[#5C6E67]">
-                        · {sale.technicianPhone}
-                      </span>
-                    )}
-                    <span className="text-[11px] text-[#5C6E67]">
-                      · {formatDisplayDate(sale.saleDate)}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {sale.items.map((item, idx) => (
-                      <span
-                        key={`${sale.id}_${item.itemId}_${idx}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-[#E5DEC9] rounded text-[11px] text-[#2D3733]"
-                      >
-                        <strong className="font-mono-data text-[#0C231F]">{item.quantity}×</strong>
-                        <span>{item.itemName}</span>
-                      </span>
-                    ))}
-                  </div>
-
-                  {sale.notes && (
-                    <p className="text-[11px] text-[#5C6E67] italic">{sale.notes}</p>
-                  )}
+              <li key={sale.id} className="register-row">
+                <span className="register-row-id">{sale.billNumber}</span>
+                <div className="register-row-main">
+                  <strong className="register-row-title">{displayName(sale.technicianName)}</strong>
+                  <p className="register-row-meta tabular-nums">
+                    <span className="register-row-inline-id">{sale.billNumber} · </span>
+                    {formatDisplayDate(sale.saleDate)}
+                    {sale.technicianPhone ? ` · ${sale.technicianPhone}` : ''}
+                  </p>
+                  <p className="register-row-meta">
+                    {sale.items.map((item) => `${item.quantity}× ${item.itemName}`).join(' · ')}
+                    {sale.notes ? ` · ${sale.notes}` : ''}
+                  </p>
                 </div>
-
-                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                  <div className="text-right">
-                    <div className="font-mono-data text-base font-bold text-[#0C231F]">
-                      ₹{Number(sale.totalAmount).toLocaleString('en-IN')}
-                    </div>
-                    {sale.isCustomTotal && (
-                      <span className="text-[10px] text-[#C25E00] font-semibold block">
-                        Custom bill price (list ₹{Number(sale.subtotal).toLocaleString('en-IN')})
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                        sale.paymentStatus === 'Paid'
-                          ? 'bg-[#EBF7F2] text-[#16795E] border border-[#C6EAD8]'
-                          : sale.paymentStatus === 'Pending'
-                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                            : 'bg-orange-100 text-orange-800 border border-orange-200'
-                      }`}
-                    >
-                      {sale.paymentStatus === 'Paid' ? (
-                        <Check className="w-3 h-3" />
-                      ) : (
-                        <Clock className="w-3 h-3" />
-                      )}
-                      {sale.paymentStatus}
+                <div className="register-row-aside">
+                  <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
+                    ₹{Number(sale.totalAmount).toLocaleString('en-IN')}
+                  </strong>
+                  {sale.isCustomTotal && (
+                    <span className="field-hint tabular-nums">
+                      List ₹{Number(sale.subtotal).toLocaleString('en-IN')}
                     </span>
-
-                    {sale.paymentStatus !== 'Paid' && (
+                  )}
+                  {sale.paymentStatus !== 'Paid' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="stamp-overdue">{sale.paymentStatus}</span>
                       <button
                         type="button"
                         disabled={updatingSaleId === sale.id}
                         onClick={() => handleMarkPaid(sale)}
-                        className="px-2.5 py-1 bg-[#0C231F] hover:bg-[#163830] disabled:opacity-50 text-[#7EE787] text-[11px] font-bold rounded-lg transition-colors"
+                        className="action action-subtle"
                       >
-                        {updatingSaleId === sale.id ? '...' : 'Mark Paid'}
+                        {updatingSaleId === sale.id ? '...' : 'Mark paid'}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <span className="field-hint">Paid</span>
+                  )}
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
     </div>

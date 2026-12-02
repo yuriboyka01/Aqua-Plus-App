@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { evaluateReminderEligibility, generateIdempotencyKey, shouldSupersedeReminder } from '../src/utils/businessLogic.ts';
+import { evaluateReminderEligibility, generateIdempotencyKey, hasSpunFilterChanged, shouldSupersedeReminder } from '../src/utils/businessLogic.ts';
 import { runAllBusinessLogicTests } from '../src/utils/testRunner.ts';
 import { getTodayKolkata } from '../src/utils/dateUtils.ts';
 import { isHttpProtocol, isNativeShellLocation, isAllowedOrigin } from '../src/utils/apiUtils.ts';
@@ -18,6 +18,7 @@ import {
 } from '../src/types/index.ts';
 import {
   SAMPLE_INVENTORY_ITEMS,
+  buildCompletedServiceWrites,
   getInitialSampleInventory,
 } from '../src/services/dbService.ts';
 import {
@@ -781,4 +782,140 @@ test('isAllowlistedOwnerEmail matches all configured owner accounts case-insensi
   assert.equal(isAllowlistedOwnerEmail('  VishaalChinnan@gmail.com '), true);
   assert.equal(isAllowlistedOwnerEmail('random@gmail.com'), false);
   assert.equal(isAllowlistedOwnerEmail(null), false);
+});
+
+test('spun filter via inventory category sets next reminder and creates reminder doc', () => {
+  const inventory = [
+    { id: 'inv_spun', category: 'spun_filter' as const },
+    { id: 'inv_mem', category: 'ro_membrane' as const },
+  ];
+  assert.equal(hasSpunFilterChanged([{ itemId: 'inv_spun', quantity: 1 }], inventory, ''), true);
+  assert.equal(hasSpunFilterChanged([{ itemId: 'inv_spun', quantity: 0 }], inventory, ''), false);
+
+  const cust = customer({ nextReminderDate: '2026-10-01' });
+  const writes = buildCompletedServiceWrites(
+    {
+      customerId: cust.id,
+      customerName: cust.fullName,
+      customerPhone: cust.primaryPhone,
+      serviceDate: today,
+      serviceCategory: 'Routine Filter Change',
+      workPerformed: 'Changed spun filter',
+      serviceCharge: 350,
+      partsCharge: 120,
+      totalAmount: 470,
+      paymentStatus: 'Paid',
+      recommendedIntervalDays: 90,
+      calculatedNextReminderDate: '2027-03-02',
+      nextReminderDate: '2027-03-02',
+      isDateOverridden: false,
+      ownerId: 'owner',
+    },
+    'owner',
+    cust,
+    { serviceId: 'srv_1', reminderId: 'rem_1', nowIso: '2026-12-02T00:00:00Z' }
+  );
+
+  assert.equal(writes.shouldUpdateReminders, true);
+  assert.equal(writes.customerUpdate.nextReminderDate, '2027-03-02');
+  assert.equal(writes.newReminder?.reminderDate, '2027-03-02');
+  assert.equal(writes.newServiceRecord.nextReminderDate, '2027-03-02');
+});
+
+test('spun filter via quick chip or filtersReplaced sets reminder even when inventory is empty', () => {
+  assert.equal(hasSpunFilterChanged([], [], '5″ Spun Filter'), true);
+  assert.equal(hasSpunFilterChanged([], [], 'Carbon Block, Spun cartridge'), true);
+  assert.equal(hasSpunFilterChanged([], [], 'Carbon Block, TFC RO Membrane'), false);
+
+  const cust = customer({ nextReminderDate: undefined });
+  const writes = buildCompletedServiceWrites(
+    {
+      customerId: cust.id,
+      customerName: cust.fullName,
+      customerPhone: cust.primaryPhone,
+      serviceDate: today,
+      serviceCategory: 'Pre-Filter Service',
+      workPerformed: 'Replaced 5 inch spun',
+      filtersReplaced: '5″ Spun Filter',
+      serviceCharge: 350,
+      partsCharge: 150,
+      totalAmount: 500,
+      paymentStatus: 'Paid',
+      recommendedIntervalDays: 90,
+      calculatedNextReminderDate: '2027-03-02',
+      nextReminderDate: '2027-03-02',
+      isDateOverridden: false,
+      ownerId: 'owner',
+    },
+    'owner',
+    cust,
+    { serviceId: 'srv_2', reminderId: 'rem_2', nowIso: '2026-12-02T00:00:00Z' }
+  );
+
+  assert.equal(writes.shouldUpdateReminders, true);
+  assert.equal(writes.customerUpdate.nextReminderDate, '2027-03-02');
+  assert.equal(writes.newReminder?.reminderDate, '2027-03-02');
+});
+
+test('visit without spun filter leaves existing customer reminder date and status untouched', () => {
+  const inventory = [{ id: 'inv_mem', category: 'ro_membrane' as const }];
+  assert.equal(hasSpunFilterChanged([{ itemId: 'inv_mem', quantity: 1 }], inventory, 'TFC RO Membrane'), false);
+
+  const existingCust = customer({ nextReminderDate: '2027-01-15' });
+  const writes = buildCompletedServiceWrites(
+    {
+      customerId: existingCust.id,
+      customerName: existingCust.fullName,
+      customerPhone: existingCust.primaryPhone,
+      serviceDate: today,
+      serviceCategory: 'Pump / Electrical Repair',
+      workPerformed: 'Replaced SMPS adapter',
+      filtersReplaced: 'Booster Pump SMPS',
+      serviceCharge: 350,
+      partsCharge: 600,
+      totalAmount: 950,
+      paymentStatus: 'Paid',
+      ownerId: 'owner',
+    },
+    'owner',
+    existingCust,
+    { serviceId: 'srv_3', nowIso: '2026-12-02T00:00:00Z' }
+  );
+
+  assert.equal(writes.shouldUpdateReminders, false);
+  assert.equal(writes.newReminder, null);
+  assert.equal('nextReminderDate' in writes.customerUpdate, false);
+  assert.equal('nextReminderDate' in writes.newServiceRecord, false);
+  const mergedCustomer = { ...existingCust, ...writes.customerUpdate };
+  assert.equal(mergedCustomer.nextReminderDate, '2027-01-15');
+});
+
+test('visit without spun filter and no existing reminder keeps customer reminder empty', () => {
+  assert.equal(hasSpunFilterChanged([], [], ''), false);
+
+  const unscheduledCust = customer({ nextReminderDate: undefined });
+  const writes = buildCompletedServiceWrites(
+    {
+      customerId: unscheduledCust.id,
+      customerName: unscheduledCust.fullName,
+      customerPhone: unscheduledCust.primaryPhone,
+      serviceDate: today,
+      serviceCategory: 'General Maintenance & TDS Check',
+      workPerformed: 'Checked TDS and flushed tank',
+      serviceCharge: 300,
+      partsCharge: 0,
+      totalAmount: 300,
+      paymentStatus: 'Paid',
+      ownerId: 'owner',
+    },
+    'owner',
+    unscheduledCust,
+    { serviceId: 'srv_4', nowIso: '2026-12-02T00:00:00Z' }
+  );
+
+  assert.equal(writes.shouldUpdateReminders, false);
+  assert.equal(writes.newReminder, null);
+  assert.equal('nextReminderDate' in writes.customerUpdate, false);
+  const mergedCustomer = { ...unscheduledCust, ...writes.customerUpdate };
+  assert.equal(mergedCustomer.nextReminderDate, undefined);
 });

@@ -1,4 +1,4 @@
-import { Customer, ServiceRecord, Reminder, AppSettings, MessageAttempt } from '../types/index.ts';
+import { Customer, ServiceRecord, Reminder, AppSettings, MessageAttempt, InventoryItem } from '../types/index.ts';
 import { formatDisplayDate, getDaysSinceDate, getDaysUntilDate, getTodayKolkata } from './dateUtils.ts';
 
 /**
@@ -58,6 +58,24 @@ export function generateIdempotencyKey(
 /** Historical sent/manual-contact records are retained; only unsent queue entries retire. */
 export function shouldSupersedeReminder(status: string | undefined): boolean {
   return status === 'upcoming' || status === 'due_today' || status === 'overdue' || status === 'paused' || status === 'failed';
+}
+
+/**
+ * A visit schedules/updates the customer's next maintenance reminder only when a
+ * spun filter was changed (either via a stock item in category 'spun_filter' or
+ * via the quick-part chip / manual filtersReplaced text).
+ */
+export function hasSpunFilterChanged(
+  usedParts: { itemId: string; quantity: number }[] = [],
+  inventory: Pick<InventoryItem, 'id' | 'category'>[] = [],
+  filtersReplaced?: string
+): boolean {
+  const inventoryMap = new Map(inventory.map((item) => [item.id, item]));
+  const hasStockSpun = usedParts.some(
+    (part) => part.quantity > 0 && inventoryMap.get(part.itemId)?.category === 'spun_filter'
+  );
+  if (hasStockSpun) return true;
+  return Boolean(filtersReplaced && /\bspun\b/i.test(filtersReplaced));
 }
 
 /**
