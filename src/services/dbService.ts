@@ -777,6 +777,20 @@ export function subscribeInventory(
   );
 }
 
+/**
+ * Forces a fresh fetch of inventory items directly from Firestore servers (bypassing local cache).
+ */
+export async function fetchInventoryFromServer(ownerId: string): Promise<InventoryItem[]> {
+  if (!ownerId || ownerId === 'guest_owner') return [];
+  const snapshot = await getDocsFromServer(collection(db, 'inventory'));
+  const items: InventoryItem[] = [];
+  snapshot.forEach((docSnap) => {
+    items.push({ id: docSnap.id, ...docSnap.data() } as InventoryItem);
+  });
+  items.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  return items;
+}
+
 export async function addInventoryItem(
   data: Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'> & { id?: string; createdAt?: string; updatedAt?: string; ownerId?: string },
   ownerId: string = BUSINESS_OWNER_ID

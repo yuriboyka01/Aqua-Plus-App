@@ -59,6 +59,7 @@ import {
   seedSampleData,
   purgeSampleData,
   subscribeInventory,
+  fetchInventoryFromServer,
   addInventoryItem,
   updateInventoryItem,
   adjustInventoryQuantity,
@@ -139,6 +140,7 @@ export default function OperationsWorkspace() {
   useEffect(() => {
     if (authLoading || !currentUser || !isOwner) return;
 
+    let cancelled = false;
     const effectiveOwnerId = BUSINESS_OWNER_ID;
 
     const unsubCustomers = subscribeCustomers(effectiveOwnerId, setCustomers, (err) => {
@@ -146,13 +148,15 @@ export default function OperationsWorkspace() {
     });
     fetchCustomersFromServer(effectiveOwnerId)
       .then((serverCustomers) => {
-        if (serverCustomers.length > 0) {
+        if (!cancelled && serverCustomers.length > 0) {
           setCustomers(serverCustomers);
         }
       })
       .catch((err) => {
         console.warn('Server customer sync check failed:', err?.message || err);
-        showToast('Customer Sync Error', err?.message || 'Could not sync customers from server.', 'error');
+        if (!cancelled) {
+          showToast('Customer Sync Error', err?.message || 'Could not sync customers from server.', 'error');
+        }
       });
     const unsubServices = subscribeServiceRecords(effectiveOwnerId, setServiceRecords);
     const unsubReminders = subscribeReminders(effectiveOwnerId, setReminders);
@@ -160,10 +164,25 @@ export default function OperationsWorkspace() {
     const unsubDelivery = subscribeMessageDeliveryStatus(effectiveOwnerId, setDeliveryStatuses);
     const unsubSettings = subscribeSettings(effectiveOwnerId, setSettings);
     const unsubReports = subscribeOwnerReports(effectiveOwnerId, setOwnerReports);
-    const unsubInventory = subscribeInventory(effectiveOwnerId, setInventory);
+    const unsubInventory = subscribeInventory(effectiveOwnerId, setInventory, (err) => {
+      showToast('Inventory Sync Error', err?.message || 'Could not load inventory from Firestore.', 'error');
+    });
+    fetchInventoryFromServer(effectiveOwnerId)
+      .then((serverInventory) => {
+        if (!cancelled && serverInventory.length > 0) {
+          setInventory(serverInventory);
+        }
+      })
+      .catch((err) => {
+        console.warn('Server inventory sync check failed:', err?.message || err);
+        if (!cancelled) {
+          showToast('Inventory Sync Error', err?.message || 'Could not sync inventory from server.', 'error');
+        }
+      });
     const unsubWholesale = subscribeWholesaleSales(effectiveOwnerId, setWholesaleSales);
 
     return () => {
+      cancelled = true;
       unsubCustomers();
       unsubServices();
       unsubReminders();

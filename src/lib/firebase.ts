@@ -22,6 +22,7 @@ try {
     app,
     {
       ignoreUndefinedProperties: true,
+      experimentalAutoDetectLongPolling: true,
       ...(hasIndexedDb
         ? {
             localCache: persistentLocalCache({
