@@ -23,6 +23,7 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => 
 const AutomatedTestsPage = lazy(() => import('./pages/AutomatedTestsPage').then((module) => ({ default: module.AutomatedTestsPage })));
 const InventoryPage = lazy(() => import('./pages/InventoryPage').then((module) => ({ default: module.InventoryPage })));
 const WholesaleSalesPage = lazy(() => import('./pages/WholesaleSalesPage').then((module) => ({ default: module.WholesaleSalesPage })));
+const CustomerBillsPage = lazy(() => import('./pages/CustomerBillsPage').then((module) => ({ default: module.CustomerBillsPage })));
 
 // Types and Services
 import {
@@ -35,6 +36,8 @@ import {
   InventoryItem,
   WholesaleSale,
   WholesaleSaleInput,
+  CustomerBill,
+  CustomerBillInput,
   PaymentStatus,
   getStockStatus,
 } from './types';
@@ -51,7 +54,8 @@ import {
   updateCustomer,
   archiveCustomer,
   restoreCustomer,
-  recordCompletedService,
+  recordCompletedServiceWithBill,
+  updateServiceRecordPaymentStatus,
   rescheduleReminder,
   togglePauseReminder,
   markReminderContactedManually,
@@ -67,6 +71,11 @@ import {
   subscribeWholesaleSales,
   recordWholesaleSale,
   updateWholesaleSalePaymentStatus,
+  deleteWholesaleSale,
+  subscribeCustomerBills,
+  recordCustomerBill,
+  updateCustomerBillPaymentStatus,
+  deleteCustomerBill,
 } from './services/dbService';
 import { testFirestoreConnection } from './lib/firebase';
 import { runDailyBatch } from './services/apiService';
@@ -103,6 +112,7 @@ export default function OperationsWorkspace() {
   const [ownerReports, setOwnerReports] = useState<OwnerReport[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [wholesaleSales, setWholesaleSales] = useState<WholesaleSale[]>([]);
+  const [customerBills, setCustomerBills] = useState<CustomerBill[]>([]);
 
   // Modals state
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
@@ -111,6 +121,7 @@ export default function OperationsWorkspace() {
 
   const [isRecordServiceModalOpen, setIsRecordServiceModalOpen] = useState(false);
   const [preselectedCustomerForService, setPreselectedCustomerForService] = useState<Customer | null>(null);
+  const [preselectedCustomerForBill, setPreselectedCustomerForBill] = useState<Customer | null>(null);
 
   const [selectedReminderForAction, setSelectedReminderForAction] = useState<Reminder | null>(null);
   const [reminderForWhatsApp, setReminderForWhatsApp] = useState<Reminder | null>(null);
@@ -180,6 +191,7 @@ export default function OperationsWorkspace() {
         }
       });
     const unsubWholesale = subscribeWholesaleSales(effectiveOwnerId, setWholesaleSales);
+    const unsubCustomerBills = subscribeCustomerBills(effectiveOwnerId, setCustomerBills);
 
     return () => {
       cancelled = true;
@@ -192,6 +204,7 @@ export default function OperationsWorkspace() {
       unsubReports();
       unsubInventory();
       unsubWholesale();
+      unsubCustomerBills();
     };
   }, [currentUser, authLoading, isOwner]);
 
@@ -249,13 +262,38 @@ export default function OperationsWorkspace() {
     setIsRecordServiceModalOpen(true);
   };
 
+  const handleOpenNewBill = (customer?: Customer) => {
+    setPreselectedCustomerForBill(customer || null);
+    selectTab('customer_bills');
+  };
+
+  const handleUpdateBillPaymentStatus = async (billId: string, status: PaymentStatus) => {
+    await updateCustomerBillPaymentStatus(billId, status, BUSINESS_OWNER_ID);
+    showToast('Payment Updated', `Marked customer bill as ${status}.`, 'success');
+  };
+
+  const handleDeleteCustomerBill = async (billId: string, options: { restoreStock: boolean }) => {
+    const res = await deleteCustomerBill(billId, options, BUSINESS_OWNER_ID);
+    showToast(
+      'Customer Bill Deleted',
+      `${res.billNumber} deleted${res.restoredStock ? ` · Stock restored (${res.restoredItems.length} SKU)` : ''}.`,
+      'warning'
+    );
+    return res;
+  };
+
+  const handleUpdateServicePaymentStatus = async (serviceRecordId: string, status: PaymentStatus) => {
+    await updateServiceRecordPaymentStatus(serviceRecordId, status, BUSINESS_OWNER_ID);
+    showToast('Payment Updated', `Marked service visit as ${status}.`, 'success');
+  };
+
   const handleSaveServiceRecord = async (
     recordData: any,
     customer: Customer,
     usedParts?: { itemId: string; quantity: number }[]
   ) => {
     const effectiveOwnerId = BUSINESS_OWNER_ID;
-    await recordCompletedService(recordData, effectiveOwnerId, customer);
+    const res = await recordCompletedServiceWithBill(recordData, effectiveOwnerId, customer);
     const stockWarnings: string[] = [];
     if (usedParts && usedParts.length > 0) {
       for (const part of usedParts) {
@@ -272,7 +310,7 @@ export default function OperationsWorkspace() {
         }
       }
     }
-    return { stockWarnings };
+    return { stockWarnings, serviceRecord: res.serviceRecord };
   };
 
   const handleArchiveToggle = async (customer: Customer) => {
@@ -350,6 +388,7 @@ export default function OperationsWorkspace() {
           setSearchQuery={setSearchQuery}
           onOpenSeedDataModal={() => setIsSeedModalOpen(true)}
           hasSampleData={hasSampleData}
+          pendingCount={dueTodayCount + overdueCount}
         />
 
         {/* Main Content Area */}
@@ -395,6 +434,7 @@ export default function OperationsWorkspace() {
               onTriggerDailyBatch={handleTriggerDailyBatch}
               batchRunning={batchRunning}
               onOpenQueue={openQueue}
+              onOpenCustomerBills={() => selectTab('customer_bills')}
             />
           )}
 
@@ -405,6 +445,7 @@ export default function OperationsWorkspace() {
               onEditCustomer={handleEditCustomer}
               onOpenCustomerDetail={(cust) => setSelectedCustomerForDetail(cust)}
               onRecordServiceForCustomer={(cust) => handleOpenRecordService(cust)}
+              onOpenNewBill={handleOpenNewBill}
               onArchiveToggle={handleArchiveToggle}
               initialSearch={searchQuery}
             />
@@ -452,6 +493,41 @@ export default function OperationsWorkspace() {
                 await updateWholesaleSalePaymentStatus(saleId, status, BUSINESS_OWNER_ID);
                 showToast('Payment Updated', `Marked wholesale bill as ${status}.`, 'success');
               }}
+              onDeleteSale={async (saleId: string, options: { restoreStock: boolean }) => {
+                const res = await deleteWholesaleSale(saleId, options, BUSINESS_OWNER_ID);
+                showToast(
+                  'Wholesale Bill Deleted',
+                  `${res.billNumber} deleted${res.restoredStock ? ` · Stock restored (${res.restoredItems.length} SKU)` : ''}.`,
+                  'warning'
+                );
+                return res;
+              }}
+            />
+          )}
+
+          {activeTab === 'customer_bills' && (
+            <CustomerBillsPage
+              customers={customers}
+              inventory={inventory}
+              customerBills={customerBills}
+              serviceRecords={serviceRecords}
+              settings={settings}
+              initialSearch={searchQuery}
+              preselectedCustomer={preselectedCustomerForBill}
+              onClearPreselectedCustomer={() => setPreselectedCustomerForBill(null)}
+              onRecordBill={async (billInput: CustomerBillInput) => {
+                const res = await recordCustomerBill(billInput, BUSINESS_OWNER_ID);
+                showToast(
+                  `Customer Bill ${res.billNumber} Saved`,
+                  `${billInput.customerName} · ₹${billInput.totalAmount.toLocaleString('en-IN')}`,
+                  'success'
+                );
+                return res;
+              }}
+              onUpdateBillPaymentStatus={handleUpdateBillPaymentStatus}
+              onDeleteBill={handleDeleteCustomerBill}
+              onUpdateServicePaymentStatus={handleUpdateServicePaymentStatus}
+              onOpenCustomerDetail={(cust) => setSelectedCustomerForDetail(cust)}
             />
           )}
 
@@ -459,7 +535,9 @@ export default function OperationsWorkspace() {
             <ServiceHistoryPage
               serviceRecords={serviceRecords}
               customers={customers}
+              settings={settings}
               onOpenCustomerDetail={(cust) => setSelectedCustomerForDetail(cust)}
+              onUpdatePaymentStatus={handleUpdateServicePaymentStatus}
             />
           )}
 
@@ -514,7 +592,6 @@ export default function OperationsWorkspace() {
         activeTab={activeTab}
         setActiveTab={selectTab}
         onOpenRecordService={() => handleOpenRecordService()}
-        pendingCount={dueTodayCount + overdueCount}
         lowStockCount={inventoryLowStockCount}
       />
 
@@ -533,30 +610,40 @@ export default function OperationsWorkspace() {
       {selectedCustomerForDetail && (
         <CustomerDetailDrawer
           customer={selectedCustomerForDetail}
-        onClose={() => setSelectedCustomerForDetail(null)}
-        serviceHistory={serviceRecords.filter((s) => s.customerId === selectedCustomerForDetail?.id)}
-        reminders={reminders.filter((r) => r.customerId === selectedCustomerForDetail?.id)}
-        onEdit={(cust) => {
-          setSelectedCustomerForDetail(null);
-          handleEditCustomer(cust);
-        }}
-        onRecordServiceForCustomer={(cust) => {
-          setSelectedCustomerForDetail(null);
-          handleOpenRecordService(cust);
-        }}
-        onArchiveToggle={handleArchiveToggle}
+          onClose={() => setSelectedCustomerForDetail(null)}
+          serviceHistory={serviceRecords.filter((s) => s.customerId === selectedCustomerForDetail?.id)}
+          reminders={reminders.filter((r) => r.customerId === selectedCustomerForDetail?.id)}
+          customerBills={customerBills.filter((b) => b.customerId === selectedCustomerForDetail?.id)}
+          settings={settings}
+          onEdit={(cust) => {
+            setSelectedCustomerForDetail(null);
+            handleEditCustomer(cust);
+          }}
+          onRecordServiceForCustomer={(cust) => {
+            setSelectedCustomerForDetail(null);
+            handleOpenRecordService(cust);
+          }}
+          onOpenNewBill={(cust) => {
+            setSelectedCustomerForDetail(null);
+            handleOpenNewBill(cust);
+          }}
+          onArchiveToggle={handleArchiveToggle}
           onPauseToggle={handleCustomerPauseToggle}
+          onUpdateBillPaymentStatus={handleUpdateBillPaymentStatus}
+          onDeleteBill={handleDeleteCustomerBill}
+          onUpdateServicePaymentStatus={handleUpdateServicePaymentStatus}
         />
       )}
 
       {isRecordServiceModalOpen && (
         <RecordServiceModal
           isOpen={isRecordServiceModalOpen}
-        onClose={() => setIsRecordServiceModalOpen(false)}
-        customers={customers.filter((c) => c.status === 'active')}
-        preselectedCustomer={preselectedCustomerForService}
+          onClose={() => setIsRecordServiceModalOpen(false)}
+          customers={customers.filter((c) => c.status === 'active')}
+          preselectedCustomer={preselectedCustomerForService}
           onSave={handleSaveServiceRecord}
           inventory={inventory}
+          settings={settings}
         />
       )}
 

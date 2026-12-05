@@ -1,12 +1,22 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Minus, Plus, X } from 'lucide-react';
+import { ChevronDown, FileText, Minus, Plus, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
-import type { Customer, ServiceCategory, PaymentStatus, ServiceRecord, InventoryItem } from '../types';
+import type {
+  AppSettings,
+  Customer,
+  InventoryItem,
+  PaymentStatus,
+  ServiceCategory,
+  ServicePartLineItem,
+  ServiceRecord,
+} from '../types';
 import { DEFAULT_SERVICE_CATEGORIES } from '../lib/constants';
 import { calculateNextReminderDate, formatDisplayDate, getDaysUntilDate, getTodayKolkata } from '../utils/dateUtils';
 import { hasSpunFilterChanged } from '../utils/businessLogic';
 import { displayName } from '../utils/displayName';
+import { type PrintableBillData, normalizeServiceVisitBill } from '../utils/billGenerator';
 import { EmptyState, Reveal, SearchField } from './OperationsUI';
+import { BillPreviewModal } from './BillPreviewModal';
 import { useDialog } from './useDialog';
 
 type PartsUsed = { itemId: string; quantity: number }[];
@@ -17,11 +27,12 @@ interface RecordServiceModalProps {
   customers: Customer[];
   preselectedCustomer?: Customer | null;
   inventory?: InventoryItem[];
+  settings?: AppSettings;
   onSave: (
     recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'>,
     customer: Customer,
     usedParts?: PartsUsed
-  ) => Promise<void | { stockWarnings: string[] }>;
+  ) => Promise<void | { stockWarnings: string[]; serviceRecord?: ServiceRecord }>;
 }
 
 const stages = [
@@ -40,7 +51,7 @@ export function RecordServiceModal({ isOpen, ...props }: RecordServiceModalProps
   return isOpen ? <VisitForm {...props} /> : null;
 }
 
-function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], onSave }: Omit<RecordServiceModalProps, 'isOpen'>) {
+function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], settings, onSave }: Omit<RecordServiceModalProps, 'isOpen'>) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -73,7 +84,15 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
   const [usedParts, setUsedParts] = useState<PartsUsed>([]);
   const [partSearch, setPartSearch] = useState('');
   const [error, setError] = useState('');
-  const [savedRecord, setSavedRecord] = useState<{ customerName: string; serviceCategory: ServiceCategory; reminderDate?: string; stockWarnings: string[] } | null>(null);
+  const [savedRecord, setSavedRecord] = useState<{
+    customerName: string;
+    customerCode?: string;
+    serviceCategory: ServiceCategory;
+    reminderDate?: string;
+    stockWarnings: string[];
+    serviceRecord: ServiceRecord;
+  } | null>(null);
+  const [previewBill, setPreviewBill] = useState<PrintableBillData | null>(null);
   const reduceMotion = useReducedMotion();
 
   const activeCustomer = customers.find(customer => customer.id === selectedCustomerId) ||
@@ -211,6 +230,20 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
         const stockItem = partMap.get(part.itemId);
         if (stockItem) partNames.add(stockItem.name);
       }
+      const partsUsed: ServicePartLineItem[] = usedParts
+        .map(part => {
+          const stockItem = partMap.get(part.itemId);
+          if (!stockItem) return null;
+          const unitPrice = Math.max(0, Number(stockItem.sellingPrice) || 0);
+          return {
+            itemId: stockItem.id,
+            itemName: stockItem.name,
+            quantity: part.quantity,
+            unitPrice,
+            lineTotal: unitPrice * part.quantity,
+          };
+        })
+        .filter((part): part is ServicePartLineItem => part !== null);
       const reminderFields = spunChanged
         ? {
             recommendedIntervalDays: intervalDays,
@@ -219,19 +252,32 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
             isDateOverridden,
           }
         : {};
-      const result = await onSave({
+      const recordPayload: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'> = {
         customerId: activeCustomer.id, customerName: activeCustomer.fullName, customerPhone: activeCustomer.primaryPhone,
         customerAddress: activeCustomer.address, serviceDate, serviceCategory,
         problemReported: problemReported.trim() || undefined, workPerformed: workPerformed.trim(),
-        filtersReplaced: [...partNames].join(', ') || undefined, serviceCharge, partsCharge, totalAmount, paymentStatus,
+        filtersReplaced: [...partNames].join(', ') || undefined,
+        partsUsed: partsUsed.length > 0 ? partsUsed : undefined,
+        serviceCharge, partsCharge, totalAmount, paymentStatus,
         technicianNotes: findings.length ? findings.join(' · ') : undefined,
         ...reminderFields,
-      }, activeCustomer, usedParts);
+      };
+      const result = await onSave(recordPayload, activeCustomer, usedParts);
+      const nowIso = new Date().toISOString();
+      const fallbackRecord: ServiceRecord = {
+        ...recordPayload,
+        id: 'preview',
+        ownerId: activeCustomer.ownerId || '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
       setSavedRecord({
         customerName: activeCustomer.fullName,
+        customerCode: activeCustomer.customerId,
         serviceCategory,
         reminderDate: spunChanged ? finalNextReminderDate : undefined,
         stockWarnings: result?.stockWarnings.map(id => partMap.get(id)?.name || id) ?? [],
+        serviceRecord: result?.serviceRecord ?? fallbackRecord,
       });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the visit. Check the details and try again.');
@@ -265,6 +311,7 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
     setPartSearch('');
     setError('');
     setSavedRecord(null);
+    setPreviewBill(null);
   };
 
   const renderCustomerRow = (customer: Customer) => {
@@ -289,7 +336,7 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
   return <div className="visit-overlay">
     <motion.div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="log-visit-title" className="visit-dialog"
       initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .2 }}
-      onKeyDown={event => { if (event.key === 'Escape' && !submitting) onClose(); }}>
+      onKeyDown={event => { if (event.key === 'Escape' && !submitting && !previewBill) onClose(); }}>
       <header className="visit-header">
         <div className="visit-heading">
           <div>
@@ -330,8 +377,16 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
           Stock could not be adjusted for {savedRecord.stockWarnings.join(', ')}. Check the parts in Stock.
         </p>}
         <div className="visit-success-actions">
+          <button
+            type="button"
+            className="action action-primary col-span-2"
+            onClick={() => setPreviewBill(normalizeServiceVisitBill(savedRecord.serviceRecord))}
+          >
+            <FileText size={16} strokeWidth={1.5} />
+            <span>View / Download Bill (PDF)</span>
+          </button>
           <button type="button" className="action" onClick={resetForAnother}>Log another</button>
-          <button type="button" className="action action-primary" onClick={onClose}>Done</button>
+          <button type="button" className="action" onClick={onClose}>Done</button>
         </div>
       </Reveal> : <form onSubmit={handleSubmit} noValidate className="visit-form">
         <div className="visit-scroll" ref={scrollRef}>
@@ -474,5 +529,12 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], on
         </footer>
       </form>}
     </motion.div>
+    <BillPreviewModal
+      isOpen={Boolean(previewBill)}
+      onClose={() => setPreviewBill(null)}
+      billData={previewBill}
+      settings={settings}
+      customerCode={savedRecord?.customerCode}
+    />
   </div>;
 }

@@ -323,6 +323,9 @@
   .register-row:has(.register-row-id) {
     grid-template-columns: 60px minmax(0, 1fr) auto;
   }
+  .bills-register .register-row:has(.register-row-id) {
+    grid-template-columns: minmax(112px, auto) minmax(0, 1fr) auto;
+  }
   .register-row-id {
     font-size: 12px;
     font-weight: 400;
@@ -426,6 +429,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: 5px;
     min-height: 44px;
     min-width: 44px;
     padding: 0 12px;
@@ -447,16 +451,44 @@
     color: var(--color-accent);
     text-decoration: underline;
   }
+  .register-row-text-actions > button.register-row-action-danger,
+  .register-row-text-actions > button.register-row-action-danger:hover {
+    color: var(--color-stamp-red);
+  }
   .register-row-text-actions > :focus-visible { border-radius: var(--radius); }
   @media (min-width: 640px) {
-    .register-row-today .register-row-footer { display: contents; }
+    .register-row-today .register-row-footer,
+    .bills-register .register-row-footer { display: contents; }
   }
   @media (max-width: 639px) {
-    :is(.today-page, .queue-page) .register-row-id { display: none; }
-    :is(.today-page, .queue-page) .register-row:has(.register-row-id) {
+    :is(.today-page, .queue-page, .bills-register) .register-row-id { display: none; }
+    :is(.today-page, .queue-page, .bills-register) .register-row:has(.register-row-id) {
       grid-template-columns: minmax(0, 1fr) auto;
     }
-    :is(.today-page, .queue-page) .register-row-inline-id { display: inline; }
+    :is(.today-page, .queue-page, .bills-register) .register-row-inline-id { display: inline; }
+    .bills-register .register-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 6px 12px;
+    }
+    .bills-register .register-row-main {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .bills-register .register-row-aside {
+      display: contents;
+    }
+    .bills-register .register-row-aside > :not(.register-row-footer) {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: end;
+      text-align: right;
+    }
+    .bills-register .register-row-footer {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      justify-content: space-between;
+      margin-top: 2px;
+    }
     :is(.today-page, .queue-page) .register-row-today {
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 4px 12px;
@@ -1618,4 +1650,93 @@
     border-color: #8F1D17;
   }
   .action-danger-solid:disabled { opacity: 0.55; }
+
+  /* Bill preview print surface */
+  .bill-print-surface {
+    background: #FFFFFF;
+    color: var(--color-ink);
+    border: 1px solid var(--color-rule-strong);
+    border-radius: var(--radius);
+    padding: 20px;
+    display: grid;
+    gap: 16px;
+  }
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #1B1A17 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .workspace-sidebar,
+  .workspace-header,
+  .app-dock,
+  .sheet-footer,
+  .sheet-close,
+  .no-print {
+    display: none !important;
+  }
+
+  body:has(.bill-print-surface) > *:not(:has(.bill-print-surface)):not(.bill-print-surface),
+  body:has(.bill-print-surface) *:has(.bill-print-surface) > *:not(:has(.bill-print-surface)):not(.bill-print-surface),
+  body:has(.bill-print-surface) .sheet-header {
+    display: none !important;
+  }
+
+  body:has(.bill-print-surface) [class*="lg:pl-"] {
+    padding-left: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  body:has(.bill-print-surface) .workspace-main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  body:has(.bill-print-surface) .sheet-overlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+  }
+
+  body:has(.bill-print-surface) .sheet {
+    position: static !important;
+    top: auto !important;
+    bottom: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+  }
+
+  body:has(.bill-print-surface) .sheet-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .bill-print-surface {
+    width: 100% !important;
+    max-width: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+    box-shadow: none !important;
+    color: #1B1A17 !important;
+  }
 }

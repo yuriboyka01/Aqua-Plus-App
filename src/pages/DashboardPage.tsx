@@ -19,6 +19,7 @@ interface DashboardPageProps {
   onTriggerDailyBatch: () => Promise<void>;
   batchRunning: boolean;
   onOpenQueue: (view: 'overdue' | 'due_today' | 'upcoming') => void;
+  onOpenCustomerBills?: () => void;
 }
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
@@ -49,6 +50,7 @@ export function DashboardPage({
   onTriggerDailyBatch,
   batchRunning,
   onOpenQueue,
+  onOpenCustomerBills,
 }: DashboardPageProps) {
   const [workView, setWorkView] = useState<(typeof workViews)[number] | null>(null);
   const today = getTodayKolkata();
@@ -157,6 +159,10 @@ export function DashboardPage({
             <span>{upcoming.length}</span>
             <span aria-hidden="true">›</span>
           </span>
+        </button>
+        <button type="button" onClick={() => (onOpenCustomerBills ? onOpenCustomerBills() : setActiveTab('wholesale_sales'))}>
+          <span>Customer bill</span>
+          <span className="register-actions-trail" aria-hidden="true">›</span>
         </button>
         <button type="button" onClick={() => setActiveTab('wholesale_sales')}>
           <span>Wholesale</span>
