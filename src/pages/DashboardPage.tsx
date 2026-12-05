@@ -160,7 +160,7 @@ export function DashboardPage({
             <span aria-hidden="true">›</span>
           </span>
         </button>
-        <button type="button" onClick={() => (onOpenCustomerBills ? onOpenCustomerBills() : setActiveTab('wholesale_sales'))}>
+        <button type="button" onClick={() => (onOpenCustomerBills ? onOpenCustomerBills() : setActiveTab('customer_bills'))}>
           <span>Customer bill</span>
           <span className="register-actions-trail" aria-hidden="true">›</span>
         </button>

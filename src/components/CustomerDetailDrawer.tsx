@@ -316,7 +316,7 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                         {onDeleteBill && (
                           <button
                             type="button"
-                            style={{ color: 'var(--color-stamp-red)' }}
+                            className="register-row-action-danger"
                             onClick={() => {
                               setDeleteError(null);
                               setRestoreStockOnDelete(true);

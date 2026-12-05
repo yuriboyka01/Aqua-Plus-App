@@ -21,6 +21,7 @@ import {
   normalizeServiceVisitBill,
 } from '../utils/billGenerator';
 import { EmptyState, PageHeading, SearchField } from '../components/OperationsUI';
+import { useDialog } from '../components/useDialog';
 import { BillPreviewModal } from '../components/BillPreviewModal';
 
 export interface CustomerBillsPageProps {
@@ -125,6 +126,8 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
   const [restoreStockOnDelete, setRestoreStockOnDelete] = useState(true);
   const [deletingBill, setDeletingBill] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+  useDialog(deleteDialogRef, !!billToDelete);
 
   useEffect(() => {
     setLedgerSearch(initialSearch);
@@ -1073,7 +1076,6 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
                   type="button"
                   role="radio"
                   aria-checked={paymentStatus === status}
-                  aria-selected={paymentStatus === status}
                   onClick={() => setPaymentStatus(status)}
                 >
                   {status}
@@ -1212,20 +1214,22 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
                       </p>
                     </div>
                     <div className="register-row-aside">
-                      <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
-                        ₹{Number(bill.totalAmount).toLocaleString('en-IN')}
-                      </strong>
-                      {bill.isCustomTotal && (
-                        <span className="field-hint tabular-nums">
-                          List ₹{Number(bill.subtotal).toLocaleString('en-IN')}
-                        </span>
-                      )}
-                      {bill.paymentStatus !== 'Paid' ? (
-                        <span className="stamp-overdue">{bill.paymentStatus}</span>
-                      ) : (
-                        <span className="field-hint">Paid</span>
-                      )}
+                      <div className="grid justify-items-end gap-0.5">
+                        <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
+                          ₹{Number(bill.totalAmount).toLocaleString('en-IN')}
+                        </strong>
+                        {bill.isCustomTotal && (
+                          <span className="field-hint tabular-nums">
+                            List ₹{Number(bill.subtotal).toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
                       <div className="register-row-footer">
+                        {bill.paymentStatus !== 'Paid' ? (
+                          <span className="stamp-overdue">{bill.paymentStatus}</span>
+                        ) : (
+                          <span className="field-hint">Paid</span>
+                        )}
                         <div className="register-row-text-actions">
                           <button
                             type="button"
@@ -1249,7 +1253,7 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
                           )}
                           <button
                             type="button"
-                            style={{ color: 'var(--color-stamp-red)' }}
+                            className="register-row-action-danger"
                             onClick={() => {
                               setDeleteError(null);
                               setRestoreStockOnDelete(true);
@@ -1312,15 +1316,17 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
                     )}
                   </div>
                   <div className="register-row-aside">
-                    <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
-                      ₹{Number(rec.totalAmount).toLocaleString('en-IN')}
-                    </strong>
-                    {rec.paymentStatus !== 'Paid' ? (
-                      <span className="stamp-overdue">{rec.paymentStatus}</span>
-                    ) : (
-                      <span className="field-hint">Paid</span>
-                    )}
+                    <div className="grid justify-items-end gap-0.5">
+                      <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
+                        ₹{Number(rec.totalAmount).toLocaleString('en-IN')}
+                      </strong>
+                    </div>
                     <div className="register-row-footer">
+                      {rec.paymentStatus !== 'Paid' ? (
+                        <span className="stamp-overdue">{rec.paymentStatus}</span>
+                      ) : (
+                        <span className="field-hint">Paid</span>
+                      )}
                       <div className="register-row-text-actions">
                         <button
                           type="button"
@@ -1354,8 +1360,14 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
 
       {/* Delete Customer Bill Confirmation Modal */}
       {billToDelete && (
-        <div className="sheet-overlay">
+        <div
+          className="sheet-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingBill) setBillToDelete(null);
+          }}
+        >
           <div
+            ref={deleteDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-customer-bill-title"
@@ -1409,6 +1421,7 @@ export const CustomerBillsPage: React.FC<CustomerBillsPageProps> = ({
             <div className="sheet-footer">
               <button
                 type="button"
+                data-dialog-focus
                 onClick={() => setBillToDelete(null)}
                 disabled={deletingBill}
                 className="action"

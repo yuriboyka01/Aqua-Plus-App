@@ -273,7 +273,7 @@ describe('Firestore Rules Static & Schema Verification (wholesaleSales)', () => 
     );
   });
 
-  test('match /wholesaleSales/{saleId} enforces immutable ownerId, immutable isSampleData, and sample-only delete', () => {
+  test('match /wholesaleSales/{saleId} enforces immutable ownerId, immutable isSampleData, and owner delete', () => {
     assert.ok(wholesaleMatchBlock, 'Expected match /wholesaleSales/{saleId} block');
     const block = wholesaleMatchBlock[1];
 
@@ -290,11 +290,12 @@ describe('Firestore Rules Static & Schema Verification (wholesaleSales)', () => 
       /allow update:[\s\S]*?incoming\(\)\.get\('isSampleData',\s*false\)\s*==\s*existing\(\)\.get\('isSampleData',\s*false\)/
     );
 
-    // Sample-only delete rule
+    // Owner delete rule (allows any authorized owner to delete real or sample wholesale bills)
     assert.match(
       block,
-      /allow delete:\s*if\s*isValidId\(saleId\)\s*&&\s*isOwner\(existing\(\)\.ownerId\)\s*&&\s*existing\(\)\.isSampleData\s*==\s*true;/
+      /allow delete:\s*if\s*isValidId\(saleId\)\s*&&\s*isOwner\(existing\(\)\.ownerId\);/
     );
+    assert.doesNotMatch(block, /allow delete:[^\n]*isSampleData/);
   });
 
   // Strict simulation of Firestore Rules isValidWholesaleSale(data) semantics
@@ -414,9 +415,9 @@ describe('Firestore Rules Static & Schema Verification (wholesaleSales)', () => 
     assert.equal(evaluateFirestoreRulesIsValidWholesaleSale(badStatus).allowed, false);
   });
 
-  test('sample-only delete and immutable ownerId/isSampleData update guards behave strictly', () => {
-    function canDeleteSale(existing: Partial<WholesaleSale>): boolean {
-      return existing.isSampleData === true;
+  test('owner delete and immutable ownerId/isSampleData update guards behave strictly', () => {
+    function canDeleteSale(isAuthorizedOwner: boolean, existing: Partial<WholesaleSale>): boolean {
+      return isAuthorizedOwner && typeof existing.ownerId === 'string' && existing.ownerId.length > 0;
     }
     function canUpdateSale(existing: Partial<WholesaleSale>, incoming: Partial<WholesaleSale>): boolean {
       const sameOwner = incoming.ownerId === existing.ownerId;
@@ -424,9 +425,11 @@ describe('Firestore Rules Static & Schema Verification (wholesaleSales)', () => 
       return sameOwner && sameSampleFlag;
     }
 
-    assert.equal(canDeleteSale({ isSampleData: false }), false);
-    assert.equal(canDeleteSale({}), false);
-    assert.equal(canDeleteSale({ isSampleData: true }), true);
+    assert.equal(canDeleteSale(false, { ownerId: 'aquaplus-business', isSampleData: false }), false);
+    assert.equal(canDeleteSale(false, { ownerId: 'aquaplus-business', isSampleData: true }), false);
+    assert.equal(canDeleteSale(true, { ownerId: 'aquaplus-business', isSampleData: false }), true);
+    assert.equal(canDeleteSale(true, { ownerId: 'aquaplus-business' }), true);
+    assert.equal(canDeleteSale(true, { ownerId: 'aquaplus-business', isSampleData: true }), true);
 
     assert.equal(
       canUpdateSale({ ownerId: 'aquaplus-business', isSampleData: false }, { ownerId: 'other-owner', isSampleData: false }),

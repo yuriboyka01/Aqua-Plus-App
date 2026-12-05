@@ -203,15 +203,17 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
                   )}
                 </div>
                 <div className="register-row-aside">
-                  <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
-                    ₹{rec.totalAmount}
-                  </strong>
-                  {rec.paymentStatus !== 'Paid' ? (
-                    <span className="stamp-overdue">{rec.paymentStatus}</span>
-                  ) : (
-                    <span className="field-hint">Paid</span>
-                  )}
+                  <div className="grid justify-items-end gap-0.5">
+                    <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
+                      ₹{rec.totalAmount}
+                    </strong>
+                  </div>
                   <div className="register-row-footer">
+                    {rec.paymentStatus !== 'Paid' ? (
+                      <span className="stamp-overdue">{rec.paymentStatus}</span>
+                    ) : (
+                      <span className="field-hint">Paid</span>
+                    )}
                     <div className="register-row-text-actions">
                       <button
                         type="button"
