@@ -1,6 +1,7 @@
 import { EmptyState, PageHeading, SearchField } from '../components/OperationsUI';
+import { useDialog } from '../components/useDialog';
 import { displayName } from '../utils/displayName';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { Download, Minus, Plus, Trash2 } from 'lucide-react';
 import {
   InventoryItem,
@@ -10,7 +11,7 @@ import {
   PaymentStatus,
   INVENTORY_CATEGORY_LABELS,
 } from '../types';
-import { WholesaleSaleResult } from '../services/dbService';
+import { WholesaleSaleResult, DeleteBillResult } from '../services/dbService';
 import { getTodayKolkata, formatDisplayDate } from '../utils/dateUtils';
 import { exportWholesaleSalesToCsv } from '../utils/csvExport';
 
@@ -19,7 +20,25 @@ interface WholesaleSalesPageProps {
   wholesaleSales: WholesaleSale[];
   onRecordSale: (sale: WholesaleSaleInput) => Promise<WholesaleSaleResult>;
   onUpdatePaymentStatus: (saleId: string, status: PaymentStatus) => Promise<void>;
+  onDeleteSale: (saleId: string, options: { restoreStock: boolean }) => Promise<DeleteBillResult>;
   initialSearch?: string;
+}
+
+function formatSaleError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || fallback);
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.error) {
+        return parsed.path
+          ? `${parsed.error} (${parsed.operationType || 'write'} on ${parsed.path})`
+          : String(parsed.error);
+      }
+    } catch {
+      // Keep raw message if JSON parse fails
+    }
+  }
+  return raw || fallback;
 }
 
 interface DraftLine {
@@ -33,6 +52,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
   wholesaleSales,
   onRecordSale,
   onUpdatePaymentStatus,
+  onDeleteSale,
   initialSearch = '',
 }) => {
   const today = getTodayKolkata();
@@ -73,6 +93,14 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
   const [ledgerSearch, setLedgerSearch] = useState(initialSearch);
   const [ledgerPaymentFilter, setLedgerPaymentFilter] = useState<string>('all');
   const [updatingSaleId, setUpdatingSaleId] = useState<string | null>(null);
+
+  // Delete Bill Confirmation State
+  const [saleToDelete, setSaleToDelete] = useState<WholesaleSale | null>(null);
+  const [restoreStockOnDelete, setRestoreStockOnDelete] = useState(true);
+  const [deletingSale, setDeletingSale] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+  useDialog(deleteDialogRef, !!saleToDelete);
 
   React.useEffect(() => {
     setLedgerSearch(initialSearch);
@@ -327,21 +355,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
       setPaymentStatus('Paid');
       setSaleDate(getTodayKolkata());
     } catch (err: any) {
-      const raw = err instanceof Error ? err.message : String(err || 'Could not complete wholesale sale. Please try again.');
-      let friendly = raw;
-      if (raw.startsWith('{') && raw.includes('"error"')) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed?.error) {
-            friendly = parsed.path
-              ? `${parsed.error} (${parsed.operationType || 'write'} on ${parsed.path})`
-              : String(parsed.error);
-          }
-        } catch {
-          // Keep raw message if JSON parse fails
-        }
-      }
-      setFormError(friendly);
+      setFormError(formatSaleError(err, 'Could not complete wholesale sale. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -353,6 +367,38 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
       await onUpdatePaymentStatus(sale.id, 'Paid');
     } finally {
       setUpdatingSaleId(null);
+    }
+  };
+
+  const openDeleteModal = (sale: WholesaleSale) => {
+    setSaleToDelete(sale);
+    setRestoreStockOnDelete(true);
+    setDeleteError(null);
+  };
+
+  const closeDeleteModal = () => {
+    if (deletingSale) return;
+    setSaleToDelete(null);
+    setDeleteError(null);
+  };
+
+  const handleConfirmDeleteSale = async () => {
+    if (!saleToDelete) return;
+    const targetSale = saleToDelete;
+    setDeletingSale(true);
+    setDeleteError(null);
+    try {
+      await onDeleteSale(targetSale.id, { restoreStock: restoreStockOnDelete });
+      setLastResult((prev) =>
+        prev && prev.billNumber === targetSale.billNumber ? null : prev
+      );
+      setSaleToDelete(null);
+    } catch (err: unknown) {
+      setDeleteError(
+        formatSaleError(err, 'Could not delete wholesale bill. Please check your connection and try again.')
+      );
+    } finally {
+      setDeletingSale(false);
     }
   };
 
@@ -483,7 +529,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
           )}
         </section>
 
-        <form onSubmit={handleSubmitSale} noValidate className="lg:col-span-5 sheet-section" style={{ borderTop: 0, paddingTop: 0 }}>
+        <form onSubmit={handleSubmitSale} noValidate className="lg:col-span-5 sheet-section lg:border-t-0 lg:pt-0">
           <div className="section-title">
             <h2 className="sheet-section-title">2. Quick sale bill</h2>
             {draftLines.length > 0 && (
@@ -533,8 +579,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
                         setTechnicianName(tech.name);
                         if (tech.phone) setTechnicianPhone(tech.phone);
                       }}
-                      className="action"
-                      style={{ minHeight: 36, fontSize: 12, paddingInline: 10 }}
+                      className="action min-h-[44px] lg:min-h-[36px] text-[12px] px-2.5"
                     >
                       {displayName(tech.name)}
                     </button>
@@ -543,7 +588,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
               )}
             </div>
 
-            <div className="field-row">
+            <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_180px]">
               <label className="field">
                 <span className="field-label">Phone <span className="field-optional">Optional</span></span>
                 <input
@@ -597,7 +642,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="quantity-stepper">
                         <button
                           type="button"
@@ -719,7 +764,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
           <p className="tabular-nums">{filteredSales.length} shown</p>
         </div>
 
-        <div className="field-row">
+        <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_180px]">
           <SearchField
             label="Search wholesale bills"
             placeholder="Technician, bill #, part..."
@@ -746,7 +791,7 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
           </EmptyState>
         ) : (
           <ul
-            className="register-list"
+            className="register-list bills-register"
             style={{ borderTop: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)' }}
           >
             {filteredSales.map((sale) => (
@@ -765,35 +810,124 @@ export const WholesaleSalesPage: React.FC<WholesaleSalesPageProps> = ({
                   </p>
                 </div>
                 <div className="register-row-aside">
-                  <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
-                    ₹{Number(sale.totalAmount).toLocaleString('en-IN')}
-                  </strong>
-                  {sale.isCustomTotal && (
-                    <span className="field-hint tabular-nums">
-                      List ₹{Number(sale.subtotal).toLocaleString('en-IN')}
-                    </span>
-                  )}
-                  {sale.paymentStatus !== 'Paid' ? (
-                    <div className="flex items-center gap-2">
+                  <div className="grid justify-items-end gap-0.5">
+                    <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
+                      ₹{Number(sale.totalAmount).toLocaleString('en-IN')}
+                    </strong>
+                    {sale.isCustomTotal && (
+                      <span className="field-hint tabular-nums">
+                        List ₹{Number(sale.subtotal).toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="register-row-footer">
+                    {sale.paymentStatus !== 'Paid' ? (
                       <span className="stamp-overdue">{sale.paymentStatus}</span>
+                    ) : (
+                      <span className="field-hint">Paid</span>
+                    )}
+                    <div className="register-row-text-actions">
+                      {sale.paymentStatus !== 'Paid' && (
+                        <button
+                          type="button"
+                          disabled={updatingSaleId === sale.id}
+                          onClick={() => handleMarkPaid(sale)}
+                        >
+                          {updatingSaleId === sale.id ? '...' : 'Mark paid'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        disabled={updatingSaleId === sale.id}
-                        onClick={() => handleMarkPaid(sale)}
-                        className="action action-subtle"
+                        onClick={() => openDeleteModal(sale)}
+                        className="register-row-action-danger"
+                        aria-label={`Delete bill ${sale.billNumber}`}
                       >
-                        {updatingSaleId === sale.id ? '...' : 'Mark paid'}
+                        <Trash2 size={14} strokeWidth={1.5} />
+                        <span>Delete</span>
                       </button>
                     </div>
-                  ) : (
-                    <span className="field-hint">Paid</span>
-                  )}
+                  </div>
                 </div>
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {saleToDelete && (
+        <div
+          className="sheet-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDeleteModal();
+          }}
+        >
+          <div
+            ref={deleteDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-wholesale-bill-title"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') closeDeleteModal();
+            }}
+            className="sheet sheet-compact"
+          >
+            <div className="sheet-header">
+              <div className="sheet-header-text">
+                <h3 id="delete-wholesale-bill-title">Delete wholesale bill</h3>
+                <p>This action cannot be undone.</p>
+              </div>
+            </div>
+
+            <div className="sheet-body">
+              <p className="text-[14px] text-[var(--color-ink)] leading-relaxed">
+                Delete bill <strong className="tabular-nums">{saleToDelete.billNumber}</strong> for{' '}
+                <strong>{displayName(saleToDelete.technicianName)}</strong> (
+                <span className="tabular-nums">{formatDisplayDate(saleToDelete.saleDate)}</span> ·{' '}
+                <strong className="tabular-nums">
+                  ₹{Number(saleToDelete.totalAmount).toLocaleString('en-IN')}
+                </strong>
+                )?
+              </p>
+
+              <label className="field-check">
+                <input
+                  type="checkbox"
+                  checked={restoreStockOnDelete}
+                  disabled={deletingSale}
+                  onChange={(e) => setRestoreStockOnDelete(e.target.checked)}
+                />
+                <span>Restore billed parts back to inventory stock</span>
+              </label>
+
+              {deleteError && (
+                <p role="alert" className="field-error">
+                  {deleteError}
+                </p>
+              )}
+            </div>
+
+            <div className="sheet-footer">
+              <button
+                type="button"
+                data-dialog-focus
+                onClick={closeDeleteModal}
+                disabled={deletingSale}
+                className="action"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteSale}
+                disabled={deletingSale}
+                className="action action-danger-solid"
+              >
+                {deletingSale ? 'Deleting...' : 'Delete bill'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
