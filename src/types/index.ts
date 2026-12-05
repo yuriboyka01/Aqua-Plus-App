@@ -59,8 +59,17 @@ export interface Customer {
   updatedAt: string;
 }
 
+export interface ServicePartLineItem {
+  itemId: string;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
 export interface ServiceRecord {
   id: string;
+  billNumber?: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
@@ -70,6 +79,7 @@ export interface ServiceRecord {
   problemReported?: string;
   workPerformed: string;
   filtersReplaced?: string;
+  partsUsed?: ServicePartLineItem[];
   serviceCharge: number;
   partsCharge: number;
   totalAmount: number;
@@ -192,7 +202,8 @@ export type AuditEntityType =
   | 'Settings'
   | 'BatchScheduler'
   | 'InventoryItem'
-  | 'WholesaleSale';
+  | 'WholesaleSale'
+  | 'CustomerBill';
 
 export interface AuditEvent {
   id: string;
@@ -536,6 +547,132 @@ export function validateWholesaleSale(
     for (const item of data.items) {
       if (!item.itemId || !item.itemName) {
         errors.items = 'Each line item must reference a valid spare part.';
+        break;
+      }
+      if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) {
+        errors.items = `Quantity for "${item.itemName}" must be a whole number of at least 1.`;
+        break;
+      }
+      if (typeof item.unitPrice !== 'number' || Number.isNaN(item.unitPrice) || item.unitPrice < 0 || item.unitPrice > 1000000) {
+        errors.items = `Unit price for "${item.itemName}" must be between ₹0 and ₹1,000,000.`;
+        break;
+      }
+    }
+  }
+
+  if (
+    typeof data.totalAmount !== 'number' ||
+    Number.isNaN(data.totalAmount) ||
+    data.totalAmount < 0 ||
+    data.totalAmount > 10000000
+  ) {
+    errors.totalAmount = 'Bill total must be between ₹0 and ₹10,000,000.';
+  }
+
+  if (data.notes && data.notes.length > 500) {
+    errors.notes = 'Notes cannot exceed 500 characters.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+// ============================================================================
+// CUSTOMER COUNTER / RETAIL BILLING DOMAIN TYPES & VALIDATION
+// ============================================================================
+
+export type CustomerBillLineType = 'part' | 'service' | 'custom';
+
+export interface CustomerBillLineItem {
+  itemType: CustomerBillLineType;
+  itemId?: string;
+  itemName: string;
+  category?: InventoryCategory;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export interface CustomerBill {
+  id: string;
+  billNumber: string;
+  billDate: string; // YYYY-MM-DD
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  items: CustomerBillLineItem[];
+  totalUnits: number;
+  subtotal: number;
+  isCustomTotal: boolean;
+  totalAmount: number;
+  paymentStatus: PaymentStatus;
+  notes?: string;
+  isSampleData?: boolean;
+  ownerId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CustomerBillInput = Omit<
+  CustomerBill,
+  'id' | 'billNumber' | 'createdAt' | 'updatedAt' | 'ownerId'
+>;
+
+export interface CustomerBillValidationResult {
+  isValid: boolean;
+  errors: {
+    customerName?: string;
+    customerPhone?: string;
+    customerAddress?: string;
+    billDate?: string;
+    items?: string;
+    totalAmount?: string;
+    notes?: string;
+  };
+}
+
+export function validateCustomerBill(
+  data: Partial<CustomerBillInput>
+): CustomerBillValidationResult {
+  const errors: CustomerBillValidationResult['errors'] = {};
+
+  if (!data.customerName || typeof data.customerName !== 'string' || !data.customerName.trim()) {
+    errors.customerName = 'Customer name is required.';
+  } else if (data.customerName.trim().length > 120) {
+    errors.customerName = 'Customer name cannot exceed 120 characters.';
+  }
+
+  if (data.customerPhone && data.customerPhone.trim().length > 20) {
+    errors.customerPhone = 'Phone number cannot exceed 20 characters.';
+  }
+
+  if (data.customerAddress && data.customerAddress.trim().length > 300) {
+    errors.customerAddress = 'Customer address cannot exceed 300 characters.';
+  }
+
+  if (!data.billDate || typeof data.billDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.billDate)) {
+    errors.billDate = 'Valid bill date (YYYY-MM-DD) is required.';
+  }
+
+  if (!Array.isArray(data.items) || data.items.length === 0) {
+    errors.items = 'Add at least one item or charge to generate the customer bill.';
+  } else if (data.items.length > 50) {
+    errors.items = 'A single customer bill cannot exceed 50 line items.';
+  } else {
+    for (const item of data.items) {
+      if (item.itemType !== 'part' && item.itemType !== 'service' && item.itemType !== 'custom') {
+        errors.items = 'Each line item must have a valid item type (part, service, or custom).';
+        break;
+      }
+      if (!item.itemName || typeof item.itemName !== 'string' || !item.itemName.trim()) {
+        errors.items = 'Each line item must have a valid description.';
+        break;
+      }
+      if (item.itemName.trim().length > 120) {
+        errors.items = 'Line item description cannot exceed 120 characters.';
         break;
       }
       if (typeof item.quantity !== 'number' || !Number.isInteger(item.quantity) || item.quantity <= 0) {

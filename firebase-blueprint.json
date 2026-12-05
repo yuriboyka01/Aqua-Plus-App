@@ -36,6 +36,7 @@
       "description": "Historical RO purifier service log entry",
       "type": "object",
       "properties": {
+        "billNumber": { "type": "string", "maxLength": 40, "description": "Generated service bill reference e.g. SV-261205-AB12" },
         "customerId": { "type": "string", "maxLength": 128, "description": "Customer Firestore document ID" },
         "customerName": { "type": "string", "maxLength": 120, "description": "Denormalized customer name" },
         "customerPhone": { "type": "string", "maxLength": 20, "description": "Denormalized customer phone" },
@@ -45,6 +46,7 @@
         "problemReported": { "type": "string", "maxLength": 500, "description": "Issue reported by customer" },
         "workPerformed": { "type": "string", "maxLength": 800, "description": "Details of work performed" },
         "filtersReplaced": { "type": "string", "maxLength": 500, "description": "Filters and components replaced" },
+        "partsUsed": { "type": "array", "description": "Structured spare parts line items used during the service visit" },
         "serviceCharge": { "type": "number", "description": "Labor / service charge in INR" },
         "partsCharge": { "type": "number", "description": "Spare parts cost in INR" },
         "totalAmount": { "type": "number", "description": "Total amount collected in INR" },
@@ -170,12 +172,36 @@
       "properties": {
         "action": { "type": "string", "maxLength": 80, "description": "Audit action type" },
         "details": { "type": "string", "maxLength": 500, "description": "Descriptive summary" },
-        "entityType": { "type": "string", "maxLength": 50, "description": "Customer, ServiceRecord, Reminder, Settings" },
+        "entityType": { "type": "string", "maxLength": 50, "description": "Customer, ServiceRecord, Reminder, Settings, InventoryItem, WholesaleSale, CustomerBill" },
         "entityId": { "type": "string", "maxLength": 128, "description": "Referenced entity document ID" },
         "ownerId": { "type": "string", "maxLength": 128, "description": "Owner user UID" },
         "timestamp": { "type": "string", "maxLength": 40, "description": "Event timestamp" }
       },
       "required": ["action", "ownerId"]
+    },
+    "CustomerBill": {
+      "title": "CustomerBill",
+      "description": "Direct counter / retail customer bill with optional inventory deduction for spare parts",
+      "type": "object",
+      "properties": {
+        "billNumber": { "type": "string", "maxLength": 40, "description": "Generated customer bill reference e.g. CB-261205-AB12" },
+        "billDate": { "type": "string", "maxLength": 30, "description": "Bill date YYYY-MM-DD" },
+        "customerId": { "type": "string", "maxLength": 128, "description": "Optional linked Customer document ID" },
+        "customerName": { "type": "string", "maxLength": 120, "description": "Customer name on bill" },
+        "customerPhone": { "type": "string", "maxLength": 20, "description": "Optional customer phone number" },
+        "customerAddress": { "type": "string", "maxLength": 300, "description": "Optional customer address" },
+        "items": { "type": "array", "description": "Bill line items (part, service, custom)" },
+        "totalUnits": { "type": "number", "description": "Total item quantity across all lines" },
+        "subtotal": { "type": "number", "description": "Calculated line subtotal in INR" },
+        "isCustomTotal": { "type": "boolean", "description": "Whether final total was manually overridden" },
+        "totalAmount": { "type": "number", "description": "Final bill total in INR" },
+        "paymentStatus": { "type": "string", "enum": ["Paid", "Pending", "Partial"], "description": "Payment settlement status" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Optional bill remarks" },
+        "ownerId": { "type": "string", "maxLength": 128, "description": "Owner user UID" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "Last update timestamp" }
+      },
+      "required": ["billNumber", "billDate", "customerName", "items", "totalAmount", "paymentStatus", "ownerId"]
     }
   },
   "firestore": {
@@ -206,6 +232,10 @@
     "/auditEvents/{eventId}": {
       "schema": { "$ref": "AuditEvent" },
       "description": "Audit trail log"
+    },
+    "/customerBills/{billId}": {
+      "schema": { "$ref": "CustomerBill" },
+      "description": "Direct counter and retail customer bills"
     }
   }
 }

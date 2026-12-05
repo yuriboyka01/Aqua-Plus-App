@@ -1,4 +1,4 @@
-import { Customer, ServiceRecord, InventoryItem, WholesaleSale, INVENTORY_CATEGORY_LABELS, getStockStatus, STOCK_STATUS_LABELS } from '../types';
+import { Customer, ServiceRecord, InventoryItem, WholesaleSale, CustomerBill, INVENTORY_CATEGORY_LABELS, getStockStatus, STOCK_STATUS_LABELS } from '../types';
 import { formatDisplayDate } from './dateUtils';
 
 function escapeCsvCell(value: any): string {
@@ -173,6 +173,45 @@ export function exportWholesaleSalesToCsv(sales: WholesaleSale[]): void {
 
   const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
   downloadBlob(csvContent, `AquaPlus_Wholesale_Sales_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
+}
+
+export function exportCustomerBillsToCsv(bills: CustomerBill[]): void {
+  const headers = [
+    'Bill Number',
+    'Bill Date',
+    'Customer Name',
+    'Customer Phone',
+    'Customer Address',
+    'Line Items',
+    'Total Units',
+    'Calculated Subtotal (INR)',
+    'Custom Total Used',
+    'Final Bill Amount (INR)',
+    'Payment Status',
+    'Notes',
+  ];
+
+  const rows = bills.map((bill) => [
+    escapeCsvCell(bill.billNumber),
+    escapeCsvCell(formatDisplayDate(bill.billDate)),
+    escapeCsvCell(bill.customerName),
+    escapeCsvCell(bill.customerPhone || ''),
+    escapeCsvCell(bill.customerAddress || ''),
+    escapeCsvCell(
+      bill.items
+        .map((item) => `${item.quantity}x ${item.itemName} [${item.itemType}] (@Rs.${item.unitPrice})`)
+        .join('; ')
+    ),
+    escapeCsvCell(bill.totalUnits),
+    escapeCsvCell(bill.subtotal),
+    escapeCsvCell(bill.isCustomTotal ? 'Yes' : 'No'),
+    escapeCsvCell(bill.totalAmount),
+    escapeCsvCell(bill.paymentStatus),
+    escapeCsvCell(bill.notes || ''),
+  ]);
+
+  const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+  downloadBlob(csvContent, `AquaPlus_Customer_Bills_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
 }
 
 function downloadBlob(content: string, filename: string, mimeType: string): void {
