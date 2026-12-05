@@ -1,9 +1,9 @@
-import { LayoutDashboard, Users, Wrench, History, BellRing, FileText, Settings, ShieldCheck, ChevronLeft, ChevronRight, LogOut, MapPin, Package, ShoppingBag, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Users, Wrench, History, BellRing, FileText, Settings, ShieldCheck, ChevronLeft, ChevronRight, LogOut, MapPin, Package, ShoppingBag, Receipt, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AquaMark } from './AquaMark';
 
 export type ActiveTab =
-  | 'dashboard' | 'customers' | 'inventory' | 'wholesale_sales' | 'record_service'
+  | 'dashboard' | 'customers' | 'inventory' | 'wholesale_sales' | 'customer_bills' | 'record_service'
   | 'service_history' | 'reminders' | 'daily_reports' | 'settings' | 'automated_tests';
 
 const workspace = [
@@ -15,6 +15,7 @@ const workspace = [
 
 export const businessNav = [
   ['service_history', 'Service history', History],
+  ['customer_bills', 'Customer bills', Receipt],
   ['wholesale_sales', 'Wholesale sales', ShoppingBag],
   ['daily_reports', 'Daily reports', FileText],
   ['settings', 'Settings', Settings],
@@ -23,8 +24,8 @@ export const businessNav = [
 
 export const pageTitles: Record<ActiveTab, string> = {
   dashboard: 'Today', customers: 'Customers', inventory: 'Stock', wholesale_sales: 'Wholesale sales',
-  record_service: 'Log Visit', service_history: 'Service history', reminders: 'Reminder queue',
-  daily_reports: 'Daily reports', settings: 'Settings', automated_tests: 'System checks',
+  customer_bills: 'Customer bills', record_service: 'Log Visit', service_history: 'Service history',
+  reminders: 'Reminder queue', daily_reports: 'Daily reports', settings: 'Settings', automated_tests: 'System checks',
 };
 
 export function Sidebar({ activeTab, setActiveTab, collapsed, setCollapsed, dueTodayCount,
