@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, ChevronDown, Download, Ellipsis, MapPin, Pencil, Plus, RotateCcw, SlidersHorizontal, Wrench } from 'lucide-react';
+import { Archive, ChevronDown, Download, Ellipsis, MapPin, Pencil, Plus, Receipt, RotateCcw, SlidersHorizontal, Wrench } from 'lucide-react';
 import type { Customer } from '../types';
 import { formatDisplayDate, getDaysUntilDate } from '../utils/dateUtils';
 import { displayName } from '../utils/displayName';
@@ -16,6 +16,7 @@ interface Props {
   onEditCustomer: (customer: Customer) => void;
   onOpenCustomerDetail: (customer: Customer) => void;
   onRecordServiceForCustomer: (customer: Customer) => void;
+  onOpenNewBill?: (customer?: Customer) => void;
   onArchiveToggle: (customer: Customer) => Promise<void>;
   initialSearch?: string;
 }
@@ -32,7 +33,7 @@ function getMaintenance(customer: Customer): [string, string, Maintenance] {
 }
 
 export function CustomersPage({ customers, onOpenAddCustomer, onEditCustomer, onOpenCustomerDetail,
-  onRecordServiceForCustomer, onArchiveToggle, initialSearch = '' }: Props) {
+  onRecordServiceForCustomer, onOpenNewBill, onArchiveToggle, initialSearch = '' }: Props) {
   const [search, setSearch] = useState(initialSearch);
   const [view, setView] = useState<CustomerView>('active');
   const [locality, setLocality] = useState('all');
@@ -82,6 +83,9 @@ export function CustomersPage({ customers, onOpenAddCustomer, onEditCustomer, on
       actions={
         <>
           <button type="button" className="action action-primary" onClick={onOpenAddCustomer}><Plus size={16} strokeWidth={1.5} /><span>New customer</span></button>
+          {onOpenNewBill && (
+            <button type="button" className="action" onClick={() => onOpenNewBill()}><Receipt size={16} strokeWidth={1.5} /><span>New bill</span></button>
+          )}
           <details className="directory-menu" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
@@ -182,6 +186,9 @@ export function CustomersPage({ customers, onOpenAddCustomer, onEditCustomer, on
                 <div>
                   <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onOpenCustomerDetail(customer); }}><MapPin size={16} strokeWidth={1.5} /> View profile</button>
                   <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onRecordServiceForCustomer(customer); }}><Wrench size={16} strokeWidth={1.5} /> Log visit</button>
+                  {onOpenNewBill && (
+                    <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onOpenNewBill(customer); }}><Receipt size={16} strokeWidth={1.5} /> Generate bill</button>
+                  )}
                   <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onEditCustomer(customer); }}><Pencil size={16} strokeWidth={1.5} /> Edit customer</button>
                   <button type="button" disabled={changingId === customer.id} onClick={() => void changeArchive(customer)}>
                     {customer.status === 'archived' ? <><RotateCcw size={16} strokeWidth={1.5} /> Restore customer</> : <><Archive size={16} strokeWidth={1.5} /> Archive customer</>}
