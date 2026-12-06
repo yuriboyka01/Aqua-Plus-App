@@ -54,10 +54,12 @@ service cloud.firestore {
 
     // ServiceRecord Validation
     function isValidServiceRecord(data) {
-      return data.keys().hasOnly(['id', 'customerId', 'customerName', 'customerPhone', 'customerAddress', 'serviceDate', 'serviceCategory', 'problemReported', 'workPerformed', 'filtersReplaced', 'serviceCharge', 'partsCharge', 'totalAmount', 'paymentStatus', 'technicianNotes', 'recommendedIntervalDays', 'calculatedNextReminderDate', 'nextReminderDate', 'isDateOverridden', 'internalNotes', 'isSampleData', 'ownerId', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasOnly(['id', 'billNumber', 'customerId', 'customerName', 'customerPhone', 'customerAddress', 'serviceDate', 'serviceCategory', 'problemReported', 'workPerformed', 'filtersReplaced', 'partsUsed', 'serviceCharge', 'partsCharge', 'totalAmount', 'paymentStatus', 'technicianNotes', 'recommendedIntervalDays', 'calculatedNextReminderDate', 'nextReminderDate', 'isDateOverridden', 'internalNotes', 'isSampleData', 'ownerId', 'createdAt', 'updatedAt']) &&
+             (!('billNumber' in data) || (data.billNumber is string && data.billNumber.size() <= 40)) &&
              data.customerId is string && data.customerId.size() <= 128 &&
              data.serviceDate is string && data.serviceDate.size() <= 30 &&
              data.serviceCategory is string && data.serviceCategory.size() <= 80 &&
+             (!('partsUsed' in data) || (data.partsUsed is list && data.partsUsed.size() <= 50)) &&
              data.serviceCharge is number && data.serviceCharge >= 0 && data.serviceCharge <= 1000000 &&
              data.partsCharge is number && data.partsCharge >= 0 && data.partsCharge <= 1000000 &&
              data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000 &&
@@ -130,6 +132,29 @@ service cloud.firestore {
              data.saleDate is string && data.saleDate.size() >= 8 && data.saleDate.size() <= 30 &&
              data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120 &&
              (!('technicianPhone' in data) || (data.technicianPhone is string && data.technicianPhone.size() <= 20)) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+             data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 1000000 &&
+             data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000 &&
+             data.isCustomTotal is bool &&
+             data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000 &&
+             data.paymentStatus in ['Paid', 'Pending', 'Partial'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('isSampleData' in data) || (data.isSampleData is bool)) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.createdAt is string && data.createdAt.size() <= 35 &&
+             data.updatedAt is string && data.updatedAt.size() <= 35;
+    }
+
+    // CustomerBill Validation
+    function isValidCustomerBill(data) {
+      return data.keys().hasOnly(['id', 'billNumber', 'billDate', 'customerId', 'customerName', 'customerPhone', 'customerAddress', 'items', 'totalUnits', 'subtotal', 'isCustomTotal', 'totalAmount', 'paymentStatus', 'notes', 'isSampleData', 'ownerId', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+             data.billNumber is string && data.billNumber.size() >= 1 && data.billNumber.size() <= 40 &&
+             data.billDate is string && data.billDate.size() >= 8 && data.billDate.size() <= 30 &&
+             (!('customerId' in data) || (data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128)) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 20)) &&
+             (!('customerAddress' in data) || (data.customerAddress is string && data.customerAddress.size() <= 300)) &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
              data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 1000000 &&
              data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000 &&
@@ -271,8 +296,23 @@ service cloud.firestore {
                       incoming().ownerId == existing().ownerId &&
                       incoming().get('isSampleData', false) == existing().get('isSampleData', false) &&
                       isValidWholesaleSale(incoming());
-      // Only sample data wholesale sales can be deleted; real sales records are immutable for ledger integrity
-      allow delete: if isValidId(saleId) && isOwner(existing().ownerId) && existing().isSampleData == true;
+      allow delete: if isValidId(saleId) && isOwner(existing().ownerId);
+    }
+
+    match /customerBills/{billId} {
+      allow get: if isValidId(billId) && isOwner(existing().ownerId);
+      allow list: if isAuthorizedOwnerAccount();
+      allow create: if isValidId(billId) &&
+                      isOwner(incoming().ownerId) &&
+                      (!('customerId' in incoming()) || belongsToOwner(incoming().customerId, incoming().ownerId)) &&
+                      isValidCustomerBill(incoming());
+      allow update: if isValidId(billId) &&
+                      isOwner(existing().ownerId) &&
+                      incoming().ownerId == existing().ownerId &&
+                      incoming().get('isSampleData', false) == existing().get('isSampleData', false) &&
+                      (!('customerId' in incoming()) || belongsToOwner(incoming().customerId, incoming().ownerId)) &&
+                      isValidCustomerBill(incoming());
+      allow delete: if isValidId(billId) && isOwner(existing().ownerId);
     }
   }
 }

@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   User,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signInWithEmailAndPassword,
@@ -10,10 +12,58 @@ import {
   getRedirectResult,
   signOut,
 } from 'firebase/auth';
+import { SocialLogin } from '@capgo/capacitor-social-login';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, googleProvider } from '../lib/firebaseAuth';
 import { AUTHORIZED_OWNER_EMAILS, isAllowlistedOwnerEmail } from '../lib/constants';
+import { isNativeShell } from '../utils/apiUtils';
 
 export { AUTHORIZED_OWNER_EMAILS, isAllowlistedOwnerEmail };
+
+let socialLoginInitPromise: Promise<void> | null = null;
+
+async function ensureSocialLoginInitialized(): Promise<void> {
+  if (!isNativeShell()) return;
+  if (!socialLoginInitPromise) {
+    const webClientId = firebaseConfig.oAuthClientId;
+    if (!webClientId) {
+      throw new Error('Google OAuth Web Client ID (oAuthClientId) is missing in firebase-applet-config.json.');
+    }
+    socialLoginInitPromise = SocialLogin.initialize({
+      google: {
+        webClientId,
+        mode: 'online',
+      },
+    }).catch((err: unknown) => {
+      socialLoginInitPromise = null;
+      throw err;
+    });
+  }
+  await socialLoginInitPromise;
+}
+
+function getErrorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const { code } = err as { code?: unknown };
+    if (typeof code === 'string') return code;
+    if (typeof code === 'number') return String(code);
+  }
+  return '';
+}
+
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const { message } = err as { message?: unknown };
+    if (typeof message === 'string') return message;
+  }
+  return '';
+}
+
+function getUnauthorizedDomainMessage(): string {
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  return `Domain "${hostname}" is not authorized. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+}
 
 interface AuthContextType {
   currentUser: User | null;
@@ -40,18 +90,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    // Check if coming back from a mobile redirect sign-in
-    getRedirectResult(auth).catch((err: any) => {
-      console.error('Redirect sign-in error:', err);
-      if (err?.code === 'auth/unauthorized-domain') {
-        const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
-        setAuthError(
-          `Domain "${hostname}" is not authorized. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
-        );
-      } else {
-        setAuthError(err?.message || 'Failed to complete sign in');
-      }
-    });
+    if (!isNativeShell()) {
+      // Check if coming back from a redirect sign-in (web popup-blocked fallback)
+      getRedirectResult(auth).catch((err: unknown) => {
+        console.error('Redirect sign-in error:', err);
+        if (getErrorCode(err) === 'auth/unauthorized-domain') {
+          setAuthError(getUnauthorizedDomainMessage());
+        } else {
+          setAuthError(getErrorMessage(err) || 'Failed to complete sign in');
+        }
+      });
+    }
 
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
@@ -63,33 +112,85 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signInWithGoogle = async () => {
+    const nativeShell = isNativeShell();
     try {
       setAuthError(null);
-      const isMobile = typeof navigator !== 'undefined' &&
-        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
-      if (isMobile) {
-        // Mobile browsers handle full-page redirects much more reliably than popup tabs
-        await signInWithRedirect(auth, googleProvider);
-      } else {
-        await signInWithPopup(auth, googleProvider);
+      if (nativeShell) {
+        await ensureSocialLoginInitialized();
+        const res = await SocialLogin.login({
+          provider: 'google',
+          options: {},
+        });
+
+        const result = res?.result;
+        if (result?.responseType !== 'online' || !result.idToken) {
+          throw new Error('Google sign-in did not return an ID token.');
+        }
+
+        await signInWithCredential(auth, GoogleAuthProvider.credential(result.idToken));
+        return;
       }
-    } catch (err: any) {
+
+      // Web / PWA: always start from the user gesture with a popup so cross-origin
+      // storage partitioning on modern mobile browsers does not break redirect state.
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
       console.error('Google sign in error:', err);
-      if (err?.code === 'auth/unauthorized-domain') {
-        const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
-        setAuthError(
-          `Domain "${hostname}" is not authorized. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`
-        );
-      } else if (err?.code === 'auth/popup-blocked') {
+      const code = getErrorCode(err);
+      const message = getErrorMessage(err);
+
+      if (nativeShell) {
+        const isCancelled =
+          code === 'USER_CANCELLED' ||
+          /\bcancel/i.test(message) ||
+          message.includes('USER_CANCELLED');
+        if (isCancelled) {
+          setAuthError(null);
+          return;
+        }
+
+        const detail = `${code} ${message}`;
+        if (
+          /DEVELOPER_ERROR|NoCredential|no credentials available|matching credential|play services|GetCredentialProviderConfigurationException/i.test(
+            detail
+          )
+        ) {
+          setAuthError(
+            'Native Google Sign-In failed. Ensure Google Play Services is available with a signed-in Google account and that the Android OAuth SHA-1 fingerprint is configured in Firebase.'
+          );
+          return;
+        }
+
+        setAuthError(message || 'Failed to sign in with Google');
+        return;
+      }
+
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError(null);
+        return;
+      }
+
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(getUnauthorizedDomainMessage());
+        return;
+      }
+
+      if (code === 'auth/popup-blocked') {
         try {
           await signInWithRedirect(auth, googleProvider);
-        } catch (redirectErr: any) {
-          setAuthError(redirectErr?.message || 'Failed to sign in with Google');
+        } catch (redirectErr: unknown) {
+          console.error('Google redirect fallback error:', redirectErr);
+          if (getErrorCode(redirectErr) === 'auth/unauthorized-domain') {
+            setAuthError(getUnauthorizedDomainMessage());
+          } else {
+            setAuthError(getErrorMessage(redirectErr) || 'Failed to sign in with Google');
+          }
         }
-      } else {
-        setAuthError(err?.message || 'Failed to sign in with Google');
+        return;
       }
+
+      setAuthError(message || 'Failed to sign in with Google');
     }
   };
 
@@ -156,9 +257,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logOut = async () => {
+    if (isNativeShell()) {
+      try {
+        await ensureSocialLoginInitialized();
+        await SocialLogin.logout({ provider: 'google' });
+      } catch (err: unknown) {
+        console.error('Native social logout error:', err);
+      }
+    }
     try {
       await signOut(auth);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Sign out error:', err);
     }
   };

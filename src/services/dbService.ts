@@ -13,6 +13,7 @@ import {
   runTransaction,
   query,
   where,
+  type Transaction,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -27,8 +28,12 @@ import {
   InventoryItem,
   WholesaleSale,
   WholesaleSaleInput,
+  CustomerBill,
+  CustomerBillInput,
+  CustomerBillLineItem,
   PaymentStatus,
   validateWholesaleSale,
+  validateCustomerBill,
 } from '../types';
 import { BUSINESS_OWNER_ID, DEFAULT_SETTINGS } from '../lib/constants';
 import { calculateNextReminderDate, getTodayKolkata } from '../utils/dateUtils';
@@ -245,9 +250,13 @@ export function buildCompletedServiceWrites(
   const nowIso = options.nowIso ?? new Date().toISOString();
   const finalReminderDate = recordData.nextReminderDate?.trim() || undefined;
   const shouldUpdateReminders = Boolean(finalReminderDate);
+  const datePart = (recordData.serviceDate || getTodayKolkata()).replace(/-/g, '').slice(2);
+  const billNumber =
+    recordData.billNumber?.trim() || `SV-${datePart}-${serviceId.slice(-4).toUpperCase()}`;
 
   const rawRecord: Record<string, unknown> = {
     ...recordData,
+    billNumber,
     id: serviceId,
     ownerId,
     createdAt: nowIso,
@@ -300,11 +309,11 @@ export function buildCompletedServiceWrites(
   };
 }
 
-export async function recordCompletedService(
+export async function recordCompletedServiceWithBill(
   recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ownerId: string,
   customer: Customer
-): Promise<string> {
+): Promise<{ serviceId: string; billNumber: string; serviceRecord: ServiceRecord }> {
   const sPath = 'serviceRecords';
   const cPath = 'customers';
   const rPath = 'reminders';
@@ -355,9 +364,49 @@ export async function recordCompletedService(
       ownerId
     );
 
-    return serviceId;
+    return {
+      serviceId,
+      billNumber: newServiceRecord.billNumber || serviceId,
+      serviceRecord: newServiceRecord,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `${sPath}/${serviceId}`);
+  }
+}
+
+export async function recordCompletedService(
+  recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  ownerId: string,
+  customer: Customer
+): Promise<string> {
+  const result = await recordCompletedServiceWithBill(recordData, ownerId, customer);
+  return result.serviceId;
+}
+
+export async function updateServiceRecordPaymentStatus(
+  serviceRecordId: string,
+  paymentStatus: PaymentStatus,
+  ownerId: string = BUSINESS_OWNER_ID
+): Promise<void> {
+  const path = 'serviceRecords';
+  const nowIso = new Date().toISOString();
+
+  try {
+    await awaitWrite(
+      updateDoc(doc(db, path, serviceRecordId), {
+        paymentStatus,
+        updatedAt: nowIso,
+      })
+    );
+    recordAuditEvent(
+      'SERVICE_PAYMENT_UPDATED',
+      `Updated service record ${serviceRecordId} payment status to ${paymentStatus}`,
+      'ServiceRecord',
+      serviceRecordId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${path}/${serviceRecordId}`);
   }
 }
 
@@ -1002,6 +1051,86 @@ export interface WholesaleSaleResult {
   }[];
 }
 
+export interface DeleteBillResult {
+  billNumber: string;
+  restoredStock: boolean;
+  restoredItems: {
+    itemId: string;
+    itemName: string;
+    added: number;
+    newQuantity: number;
+  }[];
+  skippedMissingItems: string[];
+}
+
+function buildInventoryQuantityUpdate(
+  invData: InventoryItem,
+  newQuantity: number,
+  nowIso: string
+): Record<string, any> {
+  const invUpdate: Record<string, any> = {
+    quantity: newQuantity,
+    updatedAt: nowIso,
+  };
+  if ((invData as any).storageLocation === null) invUpdate.storageLocation = deleteField();
+  if ((invData as any).notes === null) invUpdate.notes = deleteField();
+  if ((invData as any).isSampleData === null) invUpdate.isSampleData = deleteField();
+  return invUpdate;
+}
+
+async function restoreInventoryItemsInTransaction(
+  transaction: Transaction,
+  items: Array<{ itemId?: string; itemName: string; quantity: number }>,
+  nowIso: string
+): Promise<{
+  restoredItems: DeleteBillResult['restoredItems'];
+  skippedMissingItems: string[];
+}> {
+  const restoredByItem = new Map<string, { itemName: string; added: number }>();
+  for (const line of items) {
+    const id = line.itemId?.trim();
+    if (!id || line.quantity <= 0) continue;
+    const prev = restoredByItem.get(id);
+    restoredByItem.set(id, {
+      itemName: prev?.itemName || line.itemName || id,
+      added: (prev?.added || 0) + line.quantity,
+    });
+  }
+
+  const entries = Array.from(restoredByItem.entries());
+  const restoredItems: DeleteBillResult['restoredItems'] = [];
+  const skippedMissingItems: string[] = [];
+
+  if (entries.length === 0) {
+    return { restoredItems, skippedMissingItems };
+  }
+
+  const snapshots = await Promise.all(
+    entries.map(([itemId]) => transaction.get(doc(db, 'inventory', itemId)))
+  );
+
+  for (let i = 0; i < entries.length; i++) {
+    const [itemId, info] = entries[i];
+    const snap = snapshots[i];
+    if (!snap.exists()) {
+      skippedMissingItems.push(info.itemName || itemId);
+      continue;
+    }
+    const invData = snap.data() as InventoryItem;
+    const prevQty = Number(invData.quantity) || 0;
+    const newQty = Math.min(100000, prevQty + info.added);
+    transaction.update(doc(db, 'inventory', itemId), buildInventoryQuantityUpdate(invData, newQty, nowIso));
+    restoredItems.push({
+      itemId,
+      itemName: invData.name || info.itemName,
+      added: info.added,
+      newQuantity: newQty,
+    });
+  }
+
+  return { restoredItems, skippedMissingItems };
+}
+
 export function subscribeWholesaleSales(
   ownerId: string,
   callback: (sales: WholesaleSale[]) => void,
@@ -1193,6 +1322,366 @@ export async function updateWholesaleSalePaymentStatus(
     ).catch((e) => console.warn('Non-blocking audit log notice:', e));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `${path}/${saleId}`);
+  }
+}
+
+/**
+ * Deletes a wholesale bill and optionally restores its spare part quantities back into
+ * the `inventory` collection inside a single atomic Firestore transaction.
+ */
+export async function deleteWholesaleSale(
+  saleId: string,
+  options: { restoreStock?: boolean } = { restoreStock: true },
+  ownerId: string = BUSINESS_OWNER_ID
+): Promise<DeleteBillResult> {
+  const path = 'wholesaleSales';
+  const saleRef = doc(db, path, saleId);
+  const nowIso = new Date().toISOString();
+  const shouldRestore = options?.restoreStock !== false;
+
+  let billNumber = saleId;
+  let restoredItems: DeleteBillResult['restoredItems'] = [];
+  let skippedMissingItems: string[] = [];
+
+  try {
+    await withTimeout(
+      runTransaction(db, async (transaction) => {
+        restoredItems = [];
+        skippedMissingItems = [];
+
+        const saleSnap = await transaction.get(saleRef);
+        if (!saleSnap.exists()) {
+          throw new Error(`Wholesale bill "${saleId}" was not found or has already been deleted.`);
+        }
+        const saleData = saleSnap.data() as WholesaleSale;
+        billNumber = saleData.billNumber || saleId;
+
+        if (shouldRestore && Array.isArray(saleData.items) && saleData.items.length > 0) {
+          const restored = await restoreInventoryItemsInTransaction(transaction, saleData.items, nowIso);
+          restoredItems = restored.restoredItems;
+          skippedMissingItems = restored.skippedMissingItems;
+        }
+
+        transaction.delete(saleRef);
+      })
+    );
+
+    const stockNote = shouldRestore
+      ? `Restored ${restoredItems.length} inventory SKU(s)${
+          skippedMissingItems.length ? `; skipped missing SKU(s): ${skippedMissingItems.join(', ')}` : ''
+        }.`
+      : 'Stock not restored per user selection.';
+
+    recordAuditEvent(
+      'WHOLESALE_SALE_DELETED',
+      `Deleted wholesale bill ${billNumber}. ${stockNote}`,
+      'WholesaleSale',
+      saleId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+
+    return {
+      billNumber,
+      restoredStock: shouldRestore,
+      restoredItems,
+      skippedMissingItems,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('was not found')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.DELETE, `${path}/${saleId}`);
+  }
+}
+
+// -------------------------------------------------------------
+// CUSTOMER COUNTER / RETAIL BILLS
+// -------------------------------------------------------------
+
+export interface CustomerBillResult {
+  billId: string;
+  billNumber: string;
+  bill: CustomerBill;
+  stockChanges: {
+    itemId: string;
+    itemName: string;
+    previousQuantity: number;
+    newQuantity: number;
+    deducted: number;
+  }[];
+}
+
+export function subscribeCustomerBills(
+  ownerId: string,
+  callback: (bills: CustomerBill[]) => void,
+  onError?: (err: any) => void
+) {
+  if (!ownerId || ownerId === 'guest_owner') {
+    callback([]);
+    return () => {};
+  }
+  const path = 'customerBills';
+  const q = collection(db, path);
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const bills: CustomerBill[] = [];
+      snapshot.forEach((docSnap) => {
+        bills.push({ id: docSnap.id, ...docSnap.data() } as CustomerBill);
+      });
+      bills.sort((a, b) => {
+        const dateCmp = (b.billDate || '').localeCompare(a.billDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      });
+      callback(bills);
+    },
+    (error) => {
+      console.warn(`Firestore subscription notice [${path}]:`, error.message);
+      if (onError) onError(error);
+    }
+  );
+}
+
+/**
+ * Records a direct customer counter bill inside a single atomic Firestore transaction.
+ * Deducts inventory stock ONLY for line items where `itemType === 'part' && itemId`,
+ * and never mutates `customers` or `reminders`.
+ */
+export async function recordCustomerBill(
+  billInput: CustomerBillInput,
+  ownerId: string = BUSINESS_OWNER_ID
+): Promise<CustomerBillResult> {
+  const validation = validateCustomerBill(billInput);
+  if (!validation.isValid) {
+    const firstError = Object.values(validation.errors).find(Boolean) || 'Invalid customer bill details.';
+    throw new Error(firstError);
+  }
+
+  const billId = generateDocId('cb');
+  const datePart = billInput.billDate.replace(/-/g, '').slice(2);
+  const billNumber = `CB-${datePart}-${billId.slice(-4).toUpperCase()}`;
+  const nowIso = new Date().toISOString();
+
+  const requestedByItem = new Map<string, number>();
+  const normalizedItems: CustomerBillLineItem[] = billInput.items.map((line) => {
+    const trimmedItemId = line.itemId?.trim();
+    if (line.itemType === 'part' && trimmedItemId) {
+      requestedByItem.set(trimmedItemId, (requestedByItem.get(trimmedItemId) || 0) + line.quantity);
+    }
+    const cleanLine: CustomerBillLineItem = {
+      itemType: line.itemType,
+      itemName: line.itemName.trim(),
+      quantity: line.quantity,
+      unitPrice: Math.max(0, Number(line.unitPrice) || 0),
+      lineTotal: Math.max(0, Number(line.lineTotal) || 0),
+    };
+    if (trimmedItemId) cleanLine.itemId = trimmedItemId;
+    if (line.category) cleanLine.category = line.category;
+    return cleanLine;
+  });
+
+  const totalUnits = normalizedItems.reduce((sum, item) => sum + item.quantity, 0);
+  const subtotal = normalizedItems.reduce((sum, item) => sum + item.lineTotal, 0);
+  const totalAmount = Math.max(0, Number(billInput.totalAmount) || 0);
+
+  const billDoc: CustomerBill = {
+    id: billId,
+    billNumber,
+    billDate: billInput.billDate,
+    customerName: billInput.customerName.trim(),
+    items: normalizedItems,
+    totalUnits,
+    subtotal,
+    isCustomTotal: Boolean(billInput.isCustomTotal),
+    totalAmount,
+    paymentStatus: billInput.paymentStatus,
+    ownerId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const trimmedCustomerId = billInput.customerId?.trim();
+  if (trimmedCustomerId) billDoc.customerId = trimmedCustomerId;
+  const trimmedPhone = billInput.customerPhone?.trim();
+  if (trimmedPhone) billDoc.customerPhone = trimmedPhone;
+  const trimmedAddress = billInput.customerAddress?.trim();
+  if (trimmedAddress) billDoc.customerAddress = trimmedAddress;
+  const trimmedNotes = billInput.notes?.trim();
+  if (trimmedNotes) billDoc.notes = trimmedNotes;
+  if (billInput.isSampleData) billDoc.isSampleData = true;
+
+  const stockChanges: CustomerBillResult['stockChanges'] = [];
+
+  try {
+    await withTimeout(
+      runTransaction(db, async (transaction) => {
+        stockChanges.length = 0;
+
+        const itemEntries = Array.from(requestedByItem.entries());
+        if (itemEntries.length > 0) {
+          const snapshots = await Promise.all(
+            itemEntries.map(([itemId]) => transaction.get(doc(db, 'inventory', itemId)))
+          );
+
+          const updatesToApply: { itemId: string; newQuantity: number; invData: InventoryItem }[] = [];
+          for (let i = 0; i < itemEntries.length; i++) {
+            const [itemId, qtyNeeded] = itemEntries[i];
+            const snap = snapshots[i];
+            if (!snap.exists()) {
+              throw new Error(`Spare part "${itemId}" was not found in inventory.`);
+            }
+            const invData = snap.data() as InventoryItem;
+            const prevQty = Number(invData.quantity) || 0;
+            if (prevQty < qtyNeeded) {
+              throw new Error(
+                `Insufficient stock for "${invData.name}": ${prevQty} available, ${qtyNeeded} requested.`
+              );
+            }
+            const newQty = prevQty - qtyNeeded;
+            updatesToApply.push({ itemId, newQuantity: newQty, invData });
+            stockChanges.push({
+              itemId,
+              itemName: invData.name,
+              previousQuantity: prevQty,
+              newQuantity: newQty,
+              deducted: qtyNeeded,
+            });
+          }
+
+          for (const upd of updatesToApply) {
+            transaction.update(
+              doc(db, 'inventory', upd.itemId),
+              buildInventoryQuantityUpdate(upd.invData, upd.newQuantity, nowIso)
+            );
+          }
+        }
+
+        transaction.set(doc(db, 'customerBills', billId), billDoc);
+      })
+    );
+
+    const stockSummary = stockChanges.length
+      ? ` Stock deducted: ${stockChanges
+          .map((s) => `${s.deducted}x ${s.itemName} (${s.previousQuantity}->${s.newQuantity})`)
+          .join(', ')}`
+      : '';
+
+    recordAuditEvent(
+      'CUSTOMER_BILL_RECORDED',
+      `Bill ${billNumber} for ${billDoc.customerName} (Rs.${totalAmount}, ${billDoc.paymentStatus}).${stockSummary}`,
+      'CustomerBill',
+      billId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+
+    return { billId, billNumber, bill: billDoc, stockChanges };
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.startsWith('Insufficient stock') || err.message.includes('was not found in inventory'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `customerBills/${billId}`);
+  }
+}
+
+export async function updateCustomerBillPaymentStatus(
+  billId: string,
+  paymentStatus: PaymentStatus,
+  ownerId: string = BUSINESS_OWNER_ID
+): Promise<void> {
+  const path = 'customerBills';
+  const nowIso = new Date().toISOString();
+
+  try {
+    await awaitWrite(
+      updateDoc(doc(db, path, billId), {
+        paymentStatus,
+        updatedAt: nowIso,
+      })
+    );
+    recordAuditEvent(
+      'CUSTOMER_BILL_PAYMENT_UPDATED',
+      `Updated customer bill ${billId} payment status to ${paymentStatus}`,
+      'CustomerBill',
+      billId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${path}/${billId}`);
+  }
+}
+
+export async function deleteCustomerBill(
+  billId: string,
+  options: { restoreStock?: boolean } = { restoreStock: true },
+  ownerId: string = BUSINESS_OWNER_ID
+): Promise<DeleteBillResult> {
+  const path = 'customerBills';
+  const billRef = doc(db, path, billId);
+  const nowIso = new Date().toISOString();
+  const shouldRestore = options?.restoreStock !== false;
+
+  let billNumber = billId;
+  let restoredItems: DeleteBillResult['restoredItems'] = [];
+  let skippedMissingItems: string[] = [];
+
+  try {
+    await withTimeout(
+      runTransaction(db, async (transaction) => {
+        restoredItems = [];
+        skippedMissingItems = [];
+
+        const billSnap = await transaction.get(billRef);
+        if (!billSnap.exists()) {
+          throw new Error(`Customer bill "${billId}" was not found or has already been deleted.`);
+        }
+        const billData = billSnap.data() as CustomerBill;
+        billNumber = billData.billNumber || billId;
+
+        if (shouldRestore && Array.isArray(billData.items) && billData.items.length > 0) {
+          const partItems = billData.items.filter(
+            (line) => line.itemType === 'part' && Boolean(line.itemId?.trim())
+          );
+          if (partItems.length > 0) {
+            const restored = await restoreInventoryItemsInTransaction(transaction, partItems, nowIso);
+            restoredItems = restored.restoredItems;
+            skippedMissingItems = restored.skippedMissingItems;
+          }
+        }
+
+        transaction.delete(billRef);
+      })
+    );
+
+    const stockNote = shouldRestore
+      ? `Restored ${restoredItems.length} inventory SKU(s)${
+          skippedMissingItems.length ? `; skipped missing SKU(s): ${skippedMissingItems.join(', ')}` : ''
+        }.`
+      : 'Stock not restored per user selection.';
+
+    recordAuditEvent(
+      'CUSTOMER_BILL_DELETED',
+      `Deleted customer bill ${billNumber}. ${stockNote}`,
+      'CustomerBill',
+      billId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+
+    return {
+      billNumber,
+      restoredStock: shouldRestore,
+      restoredItems,
+      skippedMissingItems,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('was not found')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.DELETE, `${path}/${billId}`);
   }
 }
 

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Database, LogOut, Menu, Search, X } from 'lucide-react';
+import { BellRing, ChevronDown, Database, LogOut, Menu, Search, X } from 'lucide-react';
 import { type ActiveTab, businessNav, pageTitles } from './Sidebar';
 import { useAuth } from '../context/AuthContext';
 import { AquaMark } from './AquaMark';
 
-export function Navbar({ activeTab, setActiveTab, searchQuery, setSearchQuery, onOpenSeedDataModal, hasSampleData }: {
+export function Navbar({ activeTab, setActiveTab, searchQuery, setSearchQuery, onOpenSeedDataModal, hasSampleData, pendingCount = 0 }: {
   activeTab: ActiveTab; setActiveTab: (tab: ActiveTab) => void;
   searchQuery: string; setSearchQuery: (query: string) => void;
   onOpenSeedDataModal: () => void; hasSampleData: boolean;
+  pendingCount?: number;
 }) {
   const { logOut } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -45,10 +46,12 @@ export function Navbar({ activeTab, setActiveTab, searchQuery, setSearchQuery, o
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);
-    if (query.trim() && !['customers', 'inventory', 'wholesale_sales'].includes(activeTab)) setActiveTab('customers');
+    if (query.trim() && !['customers', 'inventory', 'wholesale_sales', 'customer_bills'].includes(activeTab)) setActiveTab('customers');
   };
   const placeholder = activeTab === 'inventory' ? 'Search parts and bins'
-    : activeTab === 'wholesale_sales' ? 'Search wholesale bills' : 'Search customers, phones or localities';
+    : activeTab === 'wholesale_sales' ? 'Search wholesale bills'
+    : activeTab === 'customer_bills' ? 'Search customer bills'
+    : 'Search customers, phones or localities';
 
   return <header className="workspace-header">
     <div className="workspace-header-inner px-4">
@@ -69,6 +72,15 @@ export function Navbar({ activeTab, setActiveTab, searchQuery, setSearchQuery, o
         <button className="header-button header-more px-2.5 shrink-0" type="button" ref={menuButton} aria-label="More options"
           aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Menu className="lg:hidden" size={18} strokeWidth={1.5} /><span>More</span><ChevronDown size={14} strokeWidth={1.5} className="hidden lg:block" /></button>
         {menuOpen && <div className="workspace-menu">
+          <button
+            type="button"
+            className="lg:hidden"
+            onClick={() => { setActiveTab('reminders'); setMenuOpen(false); menuButton.current?.focus(); }}
+          >
+            <BellRing size={16} strokeWidth={1.5} />
+            <span>Reminder queue</span>
+            {pendingCount > 0 && <strong className="ml-auto font-bold text-xs tabular-nums text-[var(--color-stamp-red)]">{pendingCount}</strong>}
+          </button>
           {businessNav.map(([id, label, Icon]) => <button type="button" key={id} onClick={() => { setActiveTab(id); setMenuOpen(false); menuButton.current?.focus(); }}><Icon size={16} strokeWidth={1.5} />{label}</button>)}
           <button type="button" onClick={() => { onOpenSeedDataModal(); setMenuOpen(false); }}><Database size={16} strokeWidth={1.5} />{hasSampleData ? 'Manage sample data' : 'Sample data'}</button>
           <button type="button" onClick={logOut}><LogOut size={16} strokeWidth={1.5} />Sign out</button>

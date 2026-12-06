@@ -1,34 +1,67 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useDialog } from './useDialog';
 import { X } from 'lucide-react';
-import { Customer, ServiceRecord, Reminder } from '../types';
+import type {
+  AppSettings,
+  Customer,
+  CustomerBill,
+  PaymentStatus,
+  Reminder,
+  ServiceRecord,
+} from '../types';
+import type { DeleteBillResult } from '../services/dbService';
 import { formatDisplayDate, getDaysSinceDate, getDaysUntilDate } from '../utils/dateUtils';
 import { displayName } from '../utils/displayName';
+import {
+  type PrintableBillData,
+  normalizeCustomerBill,
+  normalizeServiceVisitBill,
+} from '../utils/billGenerator';
+import { BillPreviewModal } from './BillPreviewModal';
 
 interface CustomerDetailDrawerProps {
   customer: Customer | null;
   onClose: () => void;
   serviceHistory: ServiceRecord[];
   reminders: Reminder[];
+  customerBills?: CustomerBill[];
+  settings?: AppSettings;
   onEdit: (customer: Customer) => void;
   onRecordServiceForCustomer: (customer: Customer) => void;
+  onOpenNewBill?: (customer: Customer) => void;
   onArchiveToggle: (customer: Customer) => void;
   onPauseToggle: (customer: Customer) => void;
+  onUpdateBillPaymentStatus?: (billId: string, status: PaymentStatus) => Promise<void>;
+  onDeleteBill?: (billId: string, options: { restoreStock: boolean }) => Promise<DeleteBillResult>;
+  onUpdateServicePaymentStatus?: (serviceRecordId: string, status: PaymentStatus) => Promise<void>;
 }
 
 export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
   customer,
   onClose,
   serviceHistory,
-  reminders,
+  reminders: _reminders,
+  customerBills = [],
+  settings,
   onEdit,
   onRecordServiceForCustomer,
+  onOpenNewBill,
   onArchiveToggle,
   onPauseToggle,
+  onUpdateBillPaymentStatus,
+  onDeleteBill,
+  onUpdateServicePaymentStatus,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
+  const [previewBill, setPreviewBill] = useState<PrintableBillData | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [billToDelete, setBillToDelete] = useState<CustomerBill | null>(null);
+  const [restoreStockOnDelete, setRestoreStockOnDelete] = useState(true);
+  const [deletingBill, setDeletingBill] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   useDialog(dialogRef, !!customer);
   if (!customer) return null;
 
@@ -56,6 +89,40 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
     customer.remindersPaused ? 'Reminders paused' : '',
   ].filter(Boolean).join(' · ');
 
+  const handleMarkBillPaid = async (bill: CustomerBill) => {
+    if (!onUpdateBillPaymentStatus) return;
+    setUpdatingId(bill.id);
+    try {
+      await onUpdateBillPaymentStatus(bill.id, 'Paid');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleMarkServicePaid = async (rec: ServiceRecord) => {
+    if (!onUpdateServicePaymentStatus) return;
+    setUpdatingId(rec.id);
+    try {
+      await onUpdateServicePaymentStatus(rec.id, 'Paid');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleConfirmDeleteBill = async () => {
+    if (!billToDelete || !onDeleteBill || deletingBill) return;
+    setDeletingBill(true);
+    setDeleteError(null);
+    try {
+      await onDeleteBill(billToDelete.id, { restoreStock: restoreStockOnDelete });
+      setBillToDelete(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Could not delete bill.');
+    } finally {
+      setDeletingBill(false);
+    }
+  };
+
   return (
     <div className="sheet-overlay">
       <motion.div
@@ -67,7 +134,9 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
         initial={reduceMotion ? false : { x: 24, opacity: 0 }}
         animate={{ x: 0, opacity: 1 }}
         transition={{ duration: 0.18 }}
-        onKeyDown={event => { if (event.key === 'Escape') onClose(); }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !previewBill && !billToDelete) onClose();
+        }}
       >
         <div className="sheet-header">
           <div className="sheet-header-text">
@@ -85,10 +154,13 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
         </div>
 
         <div className="sheet-body">
-          <div className="register-row-text-actions" style={{ marginLeft: 0, borderBottom: '1px solid var(--color-rule)', paddingBottom: 4 }}>
+          <div className="register-row-text-actions flex-wrap" style={{ marginLeft: 0, borderBottom: '1px solid var(--color-rule)', paddingBottom: 4 }}>
             <a href={`tel:${customer.primaryPhone}`}>Call</a>
             <a href={`https://wa.me/${waPhone}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>
             <button type="button" onClick={() => onRecordServiceForCustomer(customer)}>Log visit</button>
+            {onOpenNewBill && (
+              <button type="button" onClick={() => onOpenNewBill(customer)}>New bill</button>
+            )}
             <button type="button" onClick={() => onEdit(customer)}>Edit</button>
           </div>
 
@@ -188,6 +260,82 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
 
           <section className="sheet-section">
             <div className="section-title">
+              <h3 className="sheet-section-title">Bills ({customerBills.length})</h3>
+              {onOpenNewBill && (
+                <button
+                  type="button"
+                  className="action action-subtle"
+                  onClick={() => onOpenNewBill(customer)}
+                >
+                  New bill
+                </button>
+              )}
+            </div>
+
+            {customerBills.length === 0 ? (
+              <p className="field-hint">No standalone customer bills recorded yet.</p>
+            ) : (
+              <ul className="register-list">
+                {customerBills.map((bill) => (
+                  <li key={bill.id} className="register-row">
+                    <div className="register-row-main">
+                      <strong className="register-row-title tabular-nums">{bill.billNumber}</strong>
+                      <p className="register-row-meta tabular-nums">
+                        {formatDisplayDate(bill.billDate)}
+                        {bill.items.length > 0
+                          ? ` · ${bill.items.map((it) => `${it.quantity}× ${it.itemName}`).join(', ')}`
+                          : ''}
+                      </p>
+                      {bill.notes && <p className="register-row-meta">{bill.notes}</p>}
+                    </div>
+                    <div className="register-row-aside">
+                      <span className="register-row-date">
+                        ₹{Number(bill.totalAmount).toLocaleString('en-IN')}
+                      </span>
+                      {bill.paymentStatus !== 'Paid' ? (
+                        <span className="stamp-overdue">{bill.paymentStatus}</span>
+                      ) : (
+                        <span className="field-hint">Paid</span>
+                      )}
+                      <div className="register-row-text-actions">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewBill(normalizeCustomerBill(bill))}
+                        >
+                          Bill / PDF
+                        </button>
+                        {bill.paymentStatus !== 'Paid' && onUpdateBillPaymentStatus && (
+                          <button
+                            type="button"
+                            disabled={updatingId === bill.id}
+                            onClick={() => void handleMarkBillPaid(bill)}
+                          >
+                            {updatingId === bill.id ? '...' : 'Mark paid'}
+                          </button>
+                        )}
+                        {onDeleteBill && (
+                          <button
+                            type="button"
+                            className="register-row-action-danger"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setRestoreStockOnDelete(true);
+                              setBillToDelete(bill);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="sheet-section">
+            <div className="section-title">
               <h3 className="sheet-section-title">History ({serviceHistory.length})</h3>
               <button
                 type="button"
@@ -216,7 +364,28 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                     </div>
                     <div className="register-row-aside">
                       <span className="register-row-date">₹{rec.totalAmount}</span>
-                      <span className="field-hint">{rec.paymentStatus}</span>
+                      {rec.paymentStatus !== 'Paid' ? (
+                        <span className="stamp-overdue">{rec.paymentStatus}</span>
+                      ) : (
+                        <span className="field-hint">Paid</span>
+                      )}
+                      <div className="register-row-text-actions">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewBill(normalizeServiceVisitBill(rec))}
+                        >
+                          Bill / PDF
+                        </button>
+                        {rec.paymentStatus !== 'Paid' && onUpdateServicePaymentStatus && (
+                          <button
+                            type="button"
+                            disabled={updatingId === rec.id}
+                            onClick={() => void handleMarkServicePaid(rec)}
+                          >
+                            {updatingId === rec.id ? '...' : 'Mark paid'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </li>
                 ))}
@@ -232,6 +401,88 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
           </button>
         </div>
       </motion.div>
+
+      {billToDelete && (
+        <div className="sheet-overlay">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="drawer-delete-bill-title"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !deletingBill) setBillToDelete(null);
+            }}
+            className="sheet sheet-compact"
+          >
+            <div className="sheet-header">
+              <div className="sheet-header-text">
+                <h3 id="drawer-delete-bill-title">Delete customer bill</h3>
+                <p className="tabular-nums">
+                  {billToDelete.billNumber} · {formatDisplayDate(billToDelete.billDate)}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close delete dialog"
+                onClick={() => setBillToDelete(null)}
+                disabled={deletingBill}
+                className="sheet-close"
+              >
+                <X size={20} strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <div className="sheet-body">
+              <p className="text-[14px] text-[var(--color-ink)] leading-relaxed">
+                Delete bill <strong>{billToDelete.billNumber}</strong> (₹
+                {Number(billToDelete.totalAmount).toLocaleString('en-IN')})? This cannot be undone.
+              </p>
+
+              <label className="field-check">
+                <input
+                  type="checkbox"
+                  checked={restoreStockOnDelete}
+                  onChange={(e) => setRestoreStockOnDelete(e.target.checked)}
+                  disabled={deletingBill}
+                />
+                <span>Restore billed parts back to inventory stock</span>
+              </label>
+
+              {deleteError && (
+                <p role="alert" className="field-error">
+                  {deleteError}
+                </p>
+              )}
+            </div>
+
+            <div className="sheet-footer">
+              <button
+                type="button"
+                onClick={() => setBillToDelete(null)}
+                disabled={deletingBill}
+                className="action"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteBill}
+                disabled={deletingBill}
+                className="action action-danger-solid"
+              >
+                {deletingBill ? 'Deleting...' : 'Delete bill'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <BillPreviewModal
+        isOpen={Boolean(previewBill)}
+        onClose={() => setPreviewBill(null)}
+        billData={previewBill}
+        settings={settings}
+        customerCode={customer.customerId}
+      />
     </div>
   );
 };

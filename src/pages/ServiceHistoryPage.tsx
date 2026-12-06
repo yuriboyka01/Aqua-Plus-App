@@ -1,27 +1,34 @@
 import { EmptyState, PageHeading, SearchField } from '../components/OperationsUI';
 import { displayName } from '../utils/displayName';
 import React, { useState, useMemo } from 'react';
-import { Download, X } from 'lucide-react';
-import { ServiceRecord, Customer } from '../types';
+import { Download } from 'lucide-react';
+import { AppSettings, Customer, PaymentStatus, ServiceRecord } from '../types';
 import { formatDisplayDate } from '../utils/dateUtils';
 import { exportServiceRecordsToCsv } from '../utils/csvExport';
 import { DEFAULT_SERVICE_CATEGORIES } from '../lib/constants';
+import { normalizeServiceVisitBill } from '../utils/billGenerator';
+import { BillPreviewModal } from '../components/BillPreviewModal';
 
 interface ServiceHistoryPageProps {
   serviceRecords: ServiceRecord[];
   customers: Customer[];
+  settings?: AppSettings;
   onOpenCustomerDetail: (customer: Customer) => void;
+  onUpdatePaymentStatus?: (serviceRecordId: string, status: PaymentStatus) => Promise<void>;
 }
 
 export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
   serviceRecords,
   customers,
+  settings,
   onOpenCustomerDetail,
+  onUpdatePaymentStatus,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
   const [selectedRecord, setSelectedRecord] = useState<ServiceRecord | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const customerMap = useMemo(() => {
     const map = new Map<string, Customer>();
@@ -38,10 +45,11 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
         const q = search.toLowerCase();
         const matchesName = rec.customerName.toLowerCase().includes(q);
         const matchesPhone = rec.customerPhone.includes(q);
+        const matchesBill = (rec.billNumber || '').toLowerCase().includes(q);
         const matchesWork = (rec.workPerformed || '').toLowerCase().includes(q);
         const matchesParts = (rec.filtersReplaced || '').toLowerCase().includes(q);
         const matchesNotes = (rec.technicianNotes || '').toLowerCase().includes(q);
-        if (!matchesName && !matchesPhone && !matchesWork && !matchesParts && !matchesNotes) return false;
+        if (!matchesName && !matchesPhone && !matchesBill && !matchesWork && !matchesParts && !matchesNotes) return false;
       }
       return true;
     });
@@ -59,6 +67,16 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
   }, [serviceRecords]);
 
   const pendingRevenue = totalRevenue - paidRevenue;
+
+  const handleMarkPaid = async (rec: ServiceRecord) => {
+    if (!onUpdatePaymentStatus) return;
+    setUpdatingId(rec.id);
+    try {
+      await onUpdatePaymentStatus(rec.id, 'Paid');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
 
   return (
     <div className="directory-page">
@@ -85,7 +103,7 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
       <div className="grid gap-2.5">
         <SearchField
           label="Search service history"
-          placeholder="Name, phone, parts, TDS notes..."
+          placeholder="Name, phone, bill #, parts, TDS notes..."
           value={search}
           onChange={setSearch}
         />
@@ -147,10 +165,11 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
           Adjust your search filters or log a completed visit to populate history.
         </EmptyState>
       ) : (
-        <ul className="register-list" style={{ borderTop: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)' }}>
+        <ul className="register-list bills-register" style={{ borderTop: '1px solid var(--color-rule)', borderBottom: '1px solid var(--color-rule)' }}>
           {filteredRecords.map((rec) => {
             const cust = customerMap.get(rec.customerId);
             const name = displayName(rec.customerName);
+            const displayId = cust?.customerId || rec.billNumber || '—';
             const meta = [
               formatDisplayDate(rec.serviceDate),
               rec.serviceCategory,
@@ -158,7 +177,7 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
             ].filter(Boolean).join(' · ');
             return (
               <li key={rec.id} className="register-row">
-                <span className="register-row-id">{cust?.customerId || '—'}</span>
+                <span className="register-row-id">{displayId}</span>
                 <div className="register-row-main">
                   {cust ? (
                     <button
@@ -172,8 +191,8 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
                     <strong className="register-row-title">{name}</strong>
                   )}
                   <p className="register-row-meta tabular-nums">
-                    {cust?.customerId && (
-                      <span className="register-row-inline-id">{cust.customerId} · </span>
+                    {displayId !== '—' && (
+                      <span className="register-row-inline-id">{displayId} · </span>
                     )}
                     {meta}
                   </p>
@@ -184,21 +203,35 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
                   )}
                 </div>
                 <div className="register-row-aside">
-                  <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
-                    ₹{rec.totalAmount}
-                  </strong>
-                  {rec.paymentStatus !== 'Paid' ? (
-                    <span className="stamp-overdue">{rec.paymentStatus}</span>
-                  ) : (
-                    <span className="field-hint">Paid</span>
-                  )}
-                  <button
-                    type="button"
-                    className="action action-subtle"
-                    onClick={() => setSelectedRecord(rec)}
-                  >
-                    Slip
-                  </button>
+                  <div className="grid justify-items-end gap-0.5">
+                    <strong className="text-[15px] font-bold text-[var(--color-ink)] tabular-nums">
+                      ₹{rec.totalAmount}
+                    </strong>
+                  </div>
+                  <div className="register-row-footer">
+                    {rec.paymentStatus !== 'Paid' ? (
+                      <span className="stamp-overdue">{rec.paymentStatus}</span>
+                    ) : (
+                      <span className="field-hint">Paid</span>
+                    )}
+                    <div className="register-row-text-actions">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRecord(rec)}
+                      >
+                        Bill / PDF
+                      </button>
+                      {rec.paymentStatus !== 'Paid' && onUpdatePaymentStatus && (
+                        <button
+                          type="button"
+                          disabled={updatingId === rec.id}
+                          onClick={() => void handleMarkPaid(rec)}
+                        >
+                          {updatingId === rec.id ? '...' : 'Mark paid'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </li>
             );
@@ -206,120 +239,13 @@ export const ServiceHistoryPage: React.FC<ServiceHistoryPageProps> = ({
         </ul>
       )}
 
-      {/* Certified Inspection Slip Modal */}
-      {selectedRecord && (
-        <div className="sheet-overlay">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="audit-slip-title"
-            onKeyDown={event => { if (event.key === 'Escape') setSelectedRecord(null); }}
-            className="sheet"
-          >
-            <div className="sheet-header">
-              <div className="sheet-header-text">
-                <h3 id="audit-slip-title">Service audit record</h3>
-                <p className="tabular-nums">{formatDisplayDate(selectedRecord.serviceDate)} · {selectedRecord.serviceCategory}</p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close service audit record"
-                onClick={() => setSelectedRecord(null)}
-                className="sheet-close"
-              >
-                <X size={20} strokeWidth={1.5} />
-              </button>
-            </div>
-
-            <div className="sheet-body">
-              <div className="sheet-kv">
-                <div className="sheet-kv-row">
-                  <span>Customer</span>
-                  <strong>{displayName(selectedRecord.customerName)}</strong>
-                </div>
-                {selectedRecord.customerPhone && (
-                  <div className="sheet-kv-row">
-                    <span>Phone</span>
-                    <strong>{selectedRecord.customerPhone}</strong>
-                  </div>
-                )}
-                {selectedRecord.customerAddress && (
-                  <div className="sheet-kv-row">
-                    <span>Address</span>
-                    <strong>{selectedRecord.customerAddress}</strong>
-                  </div>
-                )}
-                {selectedRecord.problemReported && (
-                  <div className="sheet-kv-row">
-                    <span>Problem reported</span>
-                    <strong>{selectedRecord.problemReported}</strong>
-                  </div>
-                )}
-                <div className="sheet-kv-row">
-                  <span>Work performed</span>
-                  <strong>{selectedRecord.workPerformed}</strong>
-                </div>
-                {selectedRecord.filtersReplaced && (
-                  <div className="sheet-kv-row">
-                    <span>Parts replaced</span>
-                    <strong>{selectedRecord.filtersReplaced}</strong>
-                  </div>
-                )}
-                {selectedRecord.technicianNotes && (
-                  <div className="sheet-kv-row">
-                    <span>Readings</span>
-                    <strong>{selectedRecord.technicianNotes}</strong>
-                  </div>
-                )}
-                <div className="sheet-kv-row">
-                  <span>Charges</span>
-                  <strong>Labour ₹{selectedRecord.serviceCharge} + Parts ₹{selectedRecord.partsCharge} = ₹{selectedRecord.totalAmount} ({selectedRecord.paymentStatus})</strong>
-                </div>
-                <div className="sheet-kv-row">
-                  <span>Next reminder</span>
-                  <strong>
-                    {formatDisplayDate(selectedRecord.nextReminderDate)}
-                    {selectedRecord.recommendedIntervalDays ? ` (${selectedRecord.recommendedIntervalDays}d)` : ''}
-                    {selectedRecord.isDateOverridden ? ' · Overridden' : ''}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            <div className="sheet-footer">
-              <button
-                type="button"
-                onClick={() => setSelectedRecord(null)}
-                className="action"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const receiptText = [
-                    `*Aqua Plus RO Tech • Service Receipt*`,
-                    `Customer: ${selectedRecord.customerName}`,
-                    `Date: ${formatDisplayDate(selectedRecord.serviceDate)}`,
-                    `Category: ${selectedRecord.serviceCategory}`,
-                    `Work: ${selectedRecord.workPerformed}`,
-                    selectedRecord.filtersReplaced ? `Parts: ${selectedRecord.filtersReplaced}` : '',
-                    selectedRecord.technicianNotes ? `Readings: ${selectedRecord.technicianNotes}` : '',
-                    `Total: ₹${selectedRecord.totalAmount} (${selectedRecord.paymentStatus})`,
-                    `Next Due: ${formatDisplayDate(selectedRecord.nextReminderDate)}`,
-                  ]
-                    .filter(Boolean)
-                    .join('\n');
-                  navigator.clipboard?.writeText(receiptText);
-                }}
-                className="action action-primary"
-              >
-                Copy receipt
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <BillPreviewModal
+        isOpen={Boolean(selectedRecord)}
+        onClose={() => setSelectedRecord(null)}
+        billData={selectedRecord ? normalizeServiceVisitBill(selectedRecord) : null}
+        settings={settings}
+        customerCode={selectedRecord ? customerMap.get(selectedRecord.customerId)?.customerId : undefined}
+      />
     </div>
   );
 };
