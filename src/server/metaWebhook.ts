@@ -50,7 +50,14 @@ export async function processMetaWebhook(db: any, payload: any): Promise<{ proce
         if (typeof data.id !== 'string' || !data.id) throw new Error('Malformed WhatsApp status event.');
         const id = createHash('sha256').update(`${data.id}:${data.status}:${data.timestamp || ''}`).digest('hex');
         const deliveryRef = db.collection('messageDeliveryEvents').doc(id);
-        const attemptMatches = await tx.get(db.collection('messageAttempts').where('providerMessageId', '==', data.id));
+        const stateId = createHash('sha256').update(data.id).digest('hex');
+        const statusRef = db.collection('messageDeliveryStatus').doc(stateId);
+        const [delivery, current, attemptMatches] = await Promise.all([
+          tx.get(deliveryRef),
+          tx.get(statusRef),
+          tx.get(db.collection('messageAttempts').where('providerMessageId', '==', data.id)),
+        ]);
+        if (delivery.exists) return 'duplicate';
         const attemptId = attemptMatches.empty ? null : attemptMatches.docs[0].id;
         const ownerId = attemptMatches.empty ? 'aquaplus-business' : attemptMatches.docs[0].data().ownerId;
         tx.create(deliveryRef, {
@@ -60,10 +67,10 @@ export async function processMetaWebhook(db: any, payload: any): Promise<{ proce
           errorCode: data.errors?.[0]?.code ? String(data.errors[0].code) : null,
           createdAt: new Date().toISOString(),
         });
-        const stateId = createHash('sha256').update(data.id).digest('hex');
-        const statusRef = db.collection('messageDeliveryStatus').doc(stateId);
-        const current = await tx.get(statusRef);
-        if (!current.exists || Date.parse(current.data()?.timestamp || '') <= Date.parse(at)) {
+        const currentTime = Date.parse(current.data()?.timestamp || '');
+        const priority: Record<string, number> = { sent: 0, failed: 1, delivered: 2, read: 3 };
+        if (!Number.isFinite(currentTime) || currentTime < Date.parse(at) ||
+            (currentTime === Date.parse(at) && priority[data.status] > priority[current.data()?.status])) {
           tx.set(statusRef, {
             providerMessageId: data.id, attemptId, ownerId, status: data.status, timestamp: at,
             updatedAt: new Date().toISOString(),

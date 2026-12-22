@@ -18,6 +18,7 @@ import { type PrintableBillData, normalizeServiceVisitBill } from '../utils/bill
 import { EmptyState, Reveal, SearchField } from './OperationsUI';
 import { BillPreviewModal } from './BillPreviewModal';
 import { useDialog } from './useDialog';
+import { generateDocId } from '../services/dbService';
 
 type PartsUsed = { itemId: string; quantity: number }[];
 
@@ -31,8 +32,8 @@ interface RecordServiceModalProps {
   onSave: (
     recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt' | 'ownerId'>,
     customer: Customer,
-    usedParts?: PartsUsed
-  ) => Promise<void | { stockWarnings: string[]; serviceRecord?: ServiceRecord }>;
+    serviceId: string,
+  ) => Promise<{ serviceRecord: ServiceRecord; reminderDate?: string }>;
 }
 
 const stages = [
@@ -61,6 +62,7 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], se
   const reminderDateRef = useRef<HTMLInputElement>(null);
   const paymentRef = useRef<HTMLElement>(null);
   const submitLock = useRef(false);
+  const serviceId = useRef<string | null>(null);
   const [step, setStep] = useState(preselectedCustomer ? 1 : 0);
   const initialStep = useRef(step);
   const [selectedCustomerId, setSelectedCustomerId] = useState(preselectedCustomer?.id || '');
@@ -89,7 +91,6 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], se
     customerCode?: string;
     serviceCategory: ServiceCategory;
     reminderDate?: string;
-    stockWarnings: string[];
     serviceRecord: ServiceRecord;
   } | null>(null);
   const [previewBill, setPreviewBill] = useState<PrintableBillData | null>(null);
@@ -262,22 +263,14 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], se
         technicianNotes: findings.length ? findings.join(' · ') : undefined,
         ...reminderFields,
       };
-      const result = await onSave(recordPayload, activeCustomer, usedParts);
-      const nowIso = new Date().toISOString();
-      const fallbackRecord: ServiceRecord = {
-        ...recordPayload,
-        id: 'preview',
-        ownerId: activeCustomer.ownerId || '',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
+      serviceId.current ??= generateDocId('srv');
+      const result = await onSave(recordPayload, activeCustomer, serviceId.current);
       setSavedRecord({
         customerName: activeCustomer.fullName,
         customerCode: activeCustomer.customerId,
         serviceCategory,
-        reminderDate: spunChanged ? finalNextReminderDate : undefined,
-        stockWarnings: result?.stockWarnings.map(id => partMap.get(id)?.name || id) ?? [],
-        serviceRecord: result?.serviceRecord ?? fallbackRecord,
+        reminderDate: result.reminderDate,
+        serviceRecord: result.serviceRecord,
       });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not save the visit. Check the details and try again.');
@@ -288,6 +281,7 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], se
   };
 
   const resetForAnother = () => {
+    serviceId.current = null;
     initialStep.current = 0;
     setStep(0);
     setSelectedCustomerId('');
@@ -373,9 +367,6 @@ function VisitForm({ onClose, customers, preselectedCustomer, inventory = [], se
         ) : (
           <p className="visit-no-reminder">No reminder set (spun filter not changed)</p>
         )}
-        {savedRecord.stockWarnings.length > 0 && <p className="visit-stock-warning" role="alert">
-          Stock could not be adjusted for {savedRecord.stockWarnings.join(', ')}. Check the parts in Stock.
-        </p>}
         <div className="visit-success-actions">
           <button
             type="button"

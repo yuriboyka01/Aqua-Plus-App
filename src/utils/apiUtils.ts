@@ -4,6 +4,18 @@ export function isHttpProtocol(protocol: string): boolean {
   return protocol === 'http:' || protocol === 'https:';
 }
 
+export function trustedApiOrigin(value: string, allowLoopbackHttp = false): string | null {
+  try {
+    const url = new URL(value);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(allowLoopbackHttp && loopback && url.protocol === 'http:')) return null;
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 export interface ShellLocationLike {
   protocol: string;
   hostname?: string;

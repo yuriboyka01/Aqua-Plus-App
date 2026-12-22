@@ -842,6 +842,11 @@ describe('Stock Deduction & Custom Bill Pricing Invariants', () => {
       assert.ok(dataLine.includes('"Arun, Madurai Tech"'));
       assert.ok(dataLine.includes('10x 5µ Spun Filter (@₹85); 2x 75 GPD Membrane (@₹1200)'));
       assert.ok(dataLine.includes(',12,3250,Yes,3100,Paid,Rounded bill'));
+
+      exportWholesaleSalesToCsv([{ ...sale, technicianName: ' +delivery note', notes: 'Note\rcontinued' }]);
+      const sanitized = await (capturedBlob as Blob).text();
+      assert.ok(sanitized.includes(",' +delivery note,"));
+      assert.ok(sanitized.includes(',3100,Paid,"Note\rcontinued"'));
     } finally {
       (globalThis as any).document = originalDocument;
       URL.createObjectURL = originalCreateObjectURL;

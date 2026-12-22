@@ -73,7 +73,9 @@
 
 Use `.env.example` as the variable checklist. Put provider and scheduler secrets in the hosting secret manager, never in frontend build variables. The Admin SDK verifies Firebase ID tokens and restricts API access to verified owner emails. Attach a Cloud Run service account with Firestore access; do not download a service-account key into the app.
 
-**Android / Capacitor API URL:** The web app can leave `VITE_API_BASE_URL` empty when it is served by this Express server, because it uses the same-origin `/api` routes. Native Android builds run under `capacitor://localhost` and must know the public backend URL. Set `VITE_API_BASE_URL` to the deployed HTTPS backend URL before running `npm run cap:build`, or open Settings in the installed app and save the URL under **Backend API URL**. This URL is public configuration only. Never put Meta, Resend, Firebase Admin, or scheduler secrets in it.
+**Android / Capacitor API URL.** Set `VITE_API_BASE_URL` to the deployed HTTPS origin before building the APK. In GitHub Actions, supply it as the repository variable `VITE_API_BASE_URL`. Settings shows the build's configured URL and offers a connectivity check. HTTPS web deployments can leave the variable empty to use same-origin `/api` routes. Vite development permits HTTP loopback. Keep provider credentials in server-side configuration.
+
+For signed direct-download APKs, set the repository variable `ANDROID_RELEASE_CERT_SHA256` to the SHA-256 fingerprint of the certificate that signed the preceding trusted release. The workflow verifies the built APK against that fingerprint before uploading it.
 
 ```env
 # Firebase Admin SDK / database

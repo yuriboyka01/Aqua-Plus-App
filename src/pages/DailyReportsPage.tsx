@@ -24,7 +24,7 @@ export const DailyReportsPage: React.FC<DailyReportsPageProps> = ({
         title="Daily reports"
         detail={
           <span className="tabular-nums">
-            {reports.length} digests · Scheduled {settings.dailyReportTime || '09:00'} IST
+            {reports.length} digests
           </span>
         }
         actions={
@@ -48,11 +48,11 @@ export const DailyReportsPage: React.FC<DailyReportsPageProps> = ({
           </div>
           <div className="sheet-kv-row">
             <span>Recipient</span>
-            <strong>{settings.ownerNotificationEmail || 'aquaplusrosales@gmail.com'}</strong>
+            <strong>{settings.ownerNotificationEmail || 'Unconfigured'}</strong>
           </div>
           <div className="sheet-kv-row">
             <span>Schedule</span>
-            <strong>{settings.dailyReportTime || '09:00'} IST (Asia/Kolkata)</strong>
+            <strong>Managed by Cloud Scheduler</strong>
           </div>
           <div className="sheet-kv-row">
             <span>Last run</span>

@@ -9,11 +9,22 @@ import {
   testWhatsAppIntegration,
   testEmailIntegration,
   getApiBaseUrl,
-  setApiBaseUrl,
   checkBackendHealth,
 } from '../services/apiService';
 import { isNativeShell } from '../utils/apiUtils';
-import { fetchLatestRelease, GitHubReleaseInfo } from '../services/releaseService';
+import {
+  fetchLatestRelease,
+  GitHubReleaseInfo,
+  isOtaCompatible,
+} from '../services/releaseService';
+import {
+  applyPendingOtaUpdate,
+  checkAndDownloadOtaUpdate,
+  getInstalledOtaState,
+  InstalledOtaState,
+  resetToBuiltinBundle,
+  subscribeOtaState,
+} from '../services/otaService';
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -59,22 +70,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [testingEmail, setTestingEmail] = useState(false);
   const [waTestOutput, setWaTestOutput] = useState<string | null>(null);
   const [emailTestOutput, setEmailTestOutput] = useState<string | null>(null);
-  const [apiBaseUrl, setApiBaseUrlState] = useState(getApiBaseUrl());
-  const [apiBaseUrlSaved, setApiBaseUrlSaved] = useState(false);
+  const apiBaseUrl = getApiBaseUrl();
   const [apiHealthNote, setApiHealthNote] = useState<{ ok: boolean; message: string } | null>(null);
   const nativeShell = isNativeShell();
-  const apiEndpointMode = apiBaseUrl ? 'Custom backend URL saved' : nativeShell ? 'Backend URL required' : 'Same-origin API';
+  const apiEndpointMode = apiBaseUrl ? 'Trusted backend configured' : 'Backend unavailable';
 
-  // GitHub Release inspection state
+  // GitHub Release & OTA update inspection state
   const [releaseInfo, setReleaseInfo] = useState<GitHubReleaseInfo | null>(null);
   const [checkingRelease, setCheckingRelease] = useState(false);
   const [releaseCheckError, setReleaseCheckError] = useState<string | null>(null);
+  const [otaState, setOtaState] = useState<InstalledOtaState | null>(null);
+  const [installingOta, setInstallingOta] = useState(false);
+  const [otaActionMessage, setOtaActionMessage] = useState<string | null>(null);
 
-  const checkReleaseStatus = async () => {
+  const checkReleaseStatus = async (currentVer?: string) => {
     setCheckingRelease(true);
     setReleaseCheckError(null);
     try {
-      const info = await fetchLatestRelease();
+      const installed = otaState ?? (nativeShell ? await getInstalledOtaState().catch(() => null) : null);
+      if (installed && !otaState) setOtaState(installed);
+      const effectiveVersion = currentVer || installed?.activeVersion || APP_VERSION;
+      const info = await fetchLatestRelease(effectiveVersion);
       setReleaseInfo(info);
     } catch (err: any) {
       setReleaseCheckError(err?.message || 'Unable to check GitHub Releases automatically');
@@ -83,20 +99,67 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
+  const handleInstallOtaUpdate = async () => {
+    if (!nativeShell) return;
+    setInstallingOta(true);
+    setReleaseCheckError(null);
+    setOtaActionMessage(null);
+    try {
+      if (otaState?.pendingBundleId && releaseInfo?.version === otaState.pendingVersion) {
+        await applyPendingOtaUpdate(otaState.pendingBundleId);
+        return;
+      }
+      const res = await checkAndDownloadOtaUpdate({
+        applyImmediately: true,
+        preloadedRelease: releaseInfo ?? undefined,
+      });
+      if (res.status === 'up_to_date') {
+        setOtaActionMessage(`Already running the latest version (v${res.currentVersion}).`);
+      } else if (res.status === 'apk_required') {
+        setOtaActionMessage(
+          `Release ${res.release.tagName} requires a full APK install (native update or no OTA bundle attached).`
+        );
+      }
+    } catch (err: any) {
+      setReleaseCheckError(err?.message || 'Live OTA update failed');
+    } finally {
+      setInstallingOta(false);
+    }
+  };
+
+  const handleRevertBuiltin = async () => {
+    if (!nativeShell) return;
+    setInstallingOta(true);
+    setReleaseCheckError(null);
+    try {
+      await resetToBuiltinBundle();
+    } catch (err: any) {
+      setReleaseCheckError(err?.message || 'Failed to revert to built-in bundle');
+      setInstallingOta(false);
+    }
+  };
+
   useEffect(() => {
     setFormData(settings);
   }, [settings]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('aquaplus_api_base_url');
-      if (saved && (saved.includes(' ') || saved.includes('http: /') || saved.includes('10.137.168'))) {
-        localStorage.removeItem('aquaplus_api_base_url');
-        setApiBaseUrlState('');
-      }
-    }
     loadIntegrationStatus();
-    checkReleaseStatus();
+    let unsubscribe = () => {};
+    if (nativeShell) {
+      unsubscribe = subscribeOtaState((nextState) => {
+        setOtaState(nextState);
+      });
+      getInstalledOtaState()
+        .then((installed) => {
+          setOtaState(installed);
+          return checkReleaseStatus(installed.activeVersion);
+        })
+        .catch(() => checkReleaseStatus());
+    } else {
+      checkReleaseStatus();
+    }
+    return unsubscribe;
   }, []);
 
   const loadIntegrationStatus = async () => {
@@ -371,7 +434,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </summary>
             <div className="grid gap-2.5 pt-2">
               <p className="field-hint">
-                Leave blank for same-origin web deployments. For Android, enter the public HTTPS backend URL.
+                Android uses the HTTPS backend configured in the installed build.
               </p>
               <div className="flex flex-col sm:flex-row gap-2">
                 <label className="field flex-1">
@@ -379,28 +442,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     type="url"
                     aria-label="Backend API URL"
                     value={apiBaseUrl}
-                    onChange={(e) => {
-                      setApiBaseUrlState(e.target.value);
-                      setApiHealthNote(null);
-                    }}
-                    placeholder="https://your-aquaplus-backend.run.app"
+                    readOnly
+                    placeholder="No trusted backend configured"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={async () => {
-                    setApiBaseUrl(apiBaseUrl);
-                    setApiBaseUrlState(getApiBaseUrl());
-                    setApiBaseUrlSaved(true);
-                    setTimeout(() => setApiBaseUrlSaved(false), 2500);
                     const health = await checkBackendHealth();
                     setApiHealthNote(health);
                     loadIntegrationStatus();
-                    checkReleaseStatus();
                   }}
                   className="action"
                 >
-                  {apiBaseUrlSaved ? 'Saved' : 'Save API URL'}
+                  Check backend
                 </button>
               </div>
               {apiHealthNote && (
@@ -449,14 +504,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               />
             </label>
 
-            <label className="field">
-              <span className="field-label">Send time (Asia/Kolkata)</span>
-              <input
-                type="time"
-                value={formData.dailyReportTime}
-                onChange={(e) => handleChange('dailyReportTime', e.target.value)}
-              />
-            </label>
+            <div className="field">
+              <span className="field-label">Send schedule</span>
+              <p className="field-hint">Managed by Cloud Scheduler for this deployment.</p>
+            </div>
           </div>
 
           <label className="field-check">
@@ -511,24 +562,38 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </section>
 
         <section className="sheet-section">
-          <h2 className="sheet-section-title">7. Mobile app releases</h2>
+          <h2 className="sheet-section-title">7. Mobile app releases &amp; live OTA</h2>
           <div className="sheet-kv">
             <div className="sheet-kv-row">
               <span>Installed version</span>
-              <strong>v{APP_VERSION}</strong>
+              <strong>
+                v{otaState?.activeVersion || APP_VERSION}
+                {otaState?.isOtaActive ? ` (OTA over v${otaState.nativeVersion} APK)` : ''}
+              </strong>
             </div>
             <div className="sheet-kv-row">
               <span>Release status</span>
               <strong>
                 {checkingRelease
                   ? 'Checking...'
-                  : releaseInfo?.isUpdateAvailable
-                    ? `${releaseInfo.tagName} available`
-                    : releaseInfo
-                      ? 'Up to date'
-                      : 'Unknown'}
+                  : otaState?.pendingVersion
+                    ? `v${otaState.pendingVersion} downloaded · Ready to apply`
+                    : releaseInfo?.isUpdateAvailable
+                      ? `${releaseInfo.tagName} available`
+                      : releaseInfo
+                        ? 'Up to date'
+                        : 'Unknown'}
               </strong>
             </div>
+            {releaseInfo?.otaFileName && (
+              <div className="sheet-kv-row">
+                <span>Live OTA bundle</span>
+                <strong>
+                  {releaseInfo.otaFileName} · {releaseInfo.otaSizeFormatted}
+                  {releaseInfo.otaChecksum ? ' · SHA-256 verified' : ''}
+                </strong>
+              </div>
+            )}
             {releaseInfo?.apkFileName && (
               <div className="sheet-kv-row">
                 <span>APK package</span>
@@ -537,33 +602,65 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
           </div>
 
+          {otaActionMessage && <p className="field-hint">{otaActionMessage}</p>}
+
           {releaseCheckError && (
             <div className="flex items-center justify-between gap-2">
               <p className="field-error">{releaseCheckError}</p>
-              <button type="button" onClick={checkReleaseStatus} disabled={checkingRelease} className="action action-subtle">
+              <button type="button" onClick={() => checkReleaseStatus()} disabled={checkingRelease} className="action action-subtle">
                 Retry
               </button>
             </div>
           )}
 
           <div className="flex flex-wrap gap-2">
+            {nativeShell && (otaState?.pendingBundleId || (releaseInfo?.isUpdateAvailable && isOtaCompatible(releaseInfo, otaState?.nativeVersion || APP_VERSION))) && (
+              <button
+                type="button"
+                onClick={handleInstallOtaUpdate}
+                disabled={installingOta}
+                className="action action-primary"
+              >
+                {installingOta
+                  ? 'Installing live update...'
+                  : otaState?.pendingVersion
+                    ? `Restart & apply v${otaState.pendingVersion}`
+                    : `Install live update (${releaseInfo?.tagName})`}
+              </button>
+            )}
             <a
               href={releaseInfo?.apkDownloadUrl || APP_LATEST_RELEASE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="action action-primary"
+              className={
+                nativeShell && (otaState?.pendingBundleId || (releaseInfo?.isUpdateAvailable && isOtaCompatible(releaseInfo, otaState?.nativeVersion || APP_VERSION)))
+                  ? 'action'
+                  : 'action action-primary'
+              }
             >
-              {releaseInfo?.isUpdateAvailable ? `Download ${releaseInfo.tagName}` : 'Download Android APK'}
+              {releaseInfo?.isUpdateAvailable ? `Download ${releaseInfo.tagName} APK` : 'Download Android APK'}
             </a>
-            <button type="button" onClick={checkReleaseStatus} disabled={checkingRelease} className="action">
+            <button type="button" onClick={() => checkReleaseStatus()} disabled={checkingRelease || installingOta} className="action">
               {checkingRelease ? 'Checking...' : 'Check for updates'}
             </button>
             <a href={APP_RELEASES_URL} target="_blank" rel="noopener noreferrer" className="action">
               GitHub releases
             </a>
-            <a href="/download/app.apk" download="AquaPlus-Service.apk" className="action">
-              Direct server APK
-            </a>
+            {!nativeShell && (
+              <a href="/download/app.apk" download="AquaPlus-Service.apk" className="action">
+                Direct server APK
+              </a>
+            )}
+            {nativeShell && otaState?.isOtaActive && (
+              <button
+                type="button"
+                onClick={handleRevertBuiltin}
+                disabled={installingOta}
+                className="action action-subtle"
+              >
+                Revert to built-in v{otaState.nativeVersion}
+              </button>
+            )}
           </div>
         </section>
 

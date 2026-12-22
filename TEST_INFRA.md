@@ -34,7 +34,9 @@
 - **Test Runners**:
   1. CLI Test Suite: `tests/regressions.test.ts` executed via Node's native test runner (`tsx --test tests/regressions.test.ts` or `npm test`).
   2. Security Rules Suite: `npm run test:rules` (Firestore Emulator security rules tests).
-  3. In-App Interactive Test Runner: `src/utils/testRunner.ts` surfaced on `AutomatedTestsPage.tsx`.
+     This suite also calls the production visit, stock import, webhook, and scheduler code using loopback Firestore and synthetic identities. Provider submissions are stubbed.
+  3. Signed-out mobile browser smoke check. Run `node tests/mobile-smoke.mjs` after building. It opens the local bundle at a mobile viewport and asserts that the login controls render. Set `CHROME_PATH` if Chrome is outside the default Linux path.
+  4. In-App Interactive Test Runner: `src/utils/testRunner.ts` surfaced on `AutomatedTestsPage.tsx`.
 - **Pass/Fail Semantics**: All tests must complete with exit code 0, 0 test failures, and 0 unhandled promise rejections.
 - **Fixture Strategy**: Mock fixtures and sample images representing RO spare parts (spun filter, RO membrane, booster pump) and supplier bills/invoices.
 

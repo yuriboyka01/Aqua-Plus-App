@@ -2,7 +2,7 @@ import { useDialog } from './useDialog';
 import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Customer, Reminder, AppSettings } from '../types';
-import { renderWhatsAppMessage, generateIdempotencyKey } from '../utils/businessLogic';
+import { renderWhatsAppMessage } from '../utils/businessLogic';
 import { formatDisplayDate } from '../utils/dateUtils';
 import { displayName } from '../utils/displayName';
 import { sendWhatsAppReminder } from '../services/apiService';
@@ -44,12 +44,6 @@ export const DirectWhatsAppPreviewModal: React.FC<DirectWhatsAppPreviewModalProp
     businessName: settings.businessName,
     purifierBrand: customer.purifierBrand,
   });
-
-  const idempotencyKey = generateIdempotencyKey(
-    customer.id,
-    reminder.serviceRecordId || reminder.id,
-    reminder.reminderDate
-  );
 
   const directWhatsAppUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(renderedMessage)}`;
 
@@ -152,15 +146,13 @@ export const DirectWhatsAppPreviewModal: React.FC<DirectWhatsAppPreviewModalProp
 
           <section className="sheet-section" style={{ borderTop: 0, paddingTop: 0 }}>
             <div className="section-title">
-              <span className="field-label">Message preview</span>
+              <span className="field-label">Manual WhatsApp message preview</span>
               <button type="button" onClick={handleCopyMessage} className="action action-subtle">
                 {copied ? 'Copied' : 'Copy text'}
               </button>
             </div>
             <p className="sheet-preview">{renderedMessage}</p>
-            <p className="field-hint tabular-nums">
-              Template: service_maintenance_reminder · Key: {idempotencyKey.slice(0, 24)}…
-            </p>
+            <p className="field-hint">The Cloud API sends the approved Meta template for the selected language.</p>
           </section>
 
           {apiResult && (
