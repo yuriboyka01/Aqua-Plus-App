@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useMemo } from 'react';
 import { useAuth } from './context/AuthContext';
 import { Sidebar, ActiveTab } from './components/Sidebar';
 import { Navbar } from './components/Navbar';
@@ -55,9 +55,11 @@ import {
   archiveCustomer,
   restoreCustomer,
   recordCompletedServiceWithBill,
+  deleteServiceRecord,
   updateServiceRecordPaymentStatus,
   rescheduleReminder,
   togglePauseReminder,
+  setCustomerRemindersPaused,
   markReminderContactedManually,
   saveSettings,
   seedSampleData,
@@ -80,10 +82,18 @@ import {
 import { testFirestoreConnection } from './lib/firebase';
 import { runDailyBatch } from './services/apiService';
 import { BUSINESS_OWNER_ID, DEFAULT_SETTINGS } from './lib/constants';
-import { getTodayKolkata, getDaysUntilDate } from './utils/dateUtils';
+import { getTodayKolkata } from './utils/dateUtils';
+import { buildLatestWhatsAppAttemptsMap, classifyReminderForQueue } from './utils/businessLogic';
 import { MotionConfig } from 'motion/react';
 import { Reveal, WorkspaceSkeleton } from './components/OperationsUI';
 import type { QueueView } from './pages/RemindersQueuePage';
+import { isNativeShell } from './utils/apiUtils';
+import {
+  applyPendingOtaUpdate,
+  getInstalledOtaState,
+  InstalledOtaState,
+  subscribeOtaState,
+} from './services/otaService';
 
 export default function OperationsWorkspace() {
   const { currentUser, loading: authLoading, isOwner } = useAuth();
@@ -93,6 +103,7 @@ export default function OperationsWorkspace() {
   const [queueView, setQueueView] = useState<QueueView | undefined>();
   const selectTab = (tab: ActiveTab) => {
     if (tab !== activeTab) window.scrollTo(0, 0);
+    if (tab !== 'reminders') setQueueView(undefined);
     setActiveTab(tab);
   };
   const openQueue = (view: QueueView) => {
@@ -131,10 +142,23 @@ export default function OperationsWorkspace() {
   const [isSeedModalOpen, setIsSeedModalOpen] = useState(false);
   const [batchRunning, setBatchRunning] = useState(false);
   const [toast, setToast] = useState<{ title: string; message: string; tone: 'success' | 'warning' | 'error' } | null>(null);
+  const [otaBannerState, setOtaBannerState] = useState<InstalledOtaState | null>(null);
+  const [otaBannerDismissed, setOtaBannerDismissed] = useState(false);
 
   const showToast = (title: string, message: string, tone: 'success' | 'warning' | 'error' = 'success') => {
     setToast({ title, message, tone });
   };
+
+  useEffect(() => {
+    if (!isNativeShell()) return;
+    const unsubscribe = subscribeOtaState((nextState) => {
+      setOtaBannerState(nextState);
+    });
+    void getInstalledOtaState()
+      .then((state) => setOtaBannerState(state))
+      .catch(() => undefined);
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -169,8 +193,12 @@ export default function OperationsWorkspace() {
           showToast('Customer Sync Error', err?.message || 'Could not sync customers from server.', 'error');
         }
       });
-    const unsubServices = subscribeServiceRecords(effectiveOwnerId, setServiceRecords);
-    const unsubReminders = subscribeReminders(effectiveOwnerId, setReminders);
+    const unsubServices = subscribeServiceRecords(effectiveOwnerId, setServiceRecords, (err) => {
+      showToast('Service Sync Error', err?.message || 'Could not load service visits from Firestore.', 'error');
+    });
+    const unsubReminders = subscribeReminders(effectiveOwnerId, setReminders, (err) => {
+      showToast('Queue Sync Error', err?.message || 'Could not load service queue reminders from Firestore.', 'error');
+    });
     const unsubMessages = subscribeMessageAttempts(effectiveOwnerId, setMessageAttempts);
     const unsubDelivery = subscribeMessageDeliveryStatus(effectiveOwnerId, setDeliveryStatuses);
     const unsubSettings = subscribeSettings(effectiveOwnerId, setSettings);
@@ -223,14 +251,25 @@ export default function OperationsWorkspace() {
 
   const hasSampleData = customers.some((c) => c.isSampleData) || inventory.some((i) => i.isSampleData);
 
-  // Reminders badges
+  // Reminders badges (computed via shared queue classifier so counts match Today & Queue)
   const todayStr = getTodayKolkata();
-  const dueTodayCount = reminders.filter(
-    (r) => r.reminderDate === todayStr && r.status !== 'superseded' && r.status !== 'sent' && r.status !== 'contacted_manually' && r.status !== 'paused'
-  ).length;
-  const overdueCount = reminders.filter(
-    (r) => getDaysUntilDate(r.reminderDate) < 0 && r.status !== 'superseded' && r.status !== 'sent' && r.status !== 'contacted_manually' && r.status !== 'paused'
-  ).length;
+  const { dueTodayCount, overdueCount } = useMemo(() => {
+    const customerMap = new Map(customers.map((c) => [c.id, c]));
+    const latestAttempts = buildLatestWhatsAppAttemptsMap(attemptsWithDelivery);
+    let due = 0;
+    let overdue = 0;
+    for (const r of reminders) {
+      const classification = classifyReminderForQueue(
+        r,
+        customerMap.get(r.customerId),
+        todayStr,
+        latestAttempts.get(r.id)
+      );
+      if (classification.bucket === 'due_today') due++;
+      else if (classification.bucket === 'overdue') overdue++;
+    }
+    return { dueTodayCount: due, overdueCount: overdue };
+  }, [customers, reminders, attemptsWithDelivery, todayStr]);
   const inventoryLowStockCount = inventory.filter(
     (item) => getStockStatus(item) === 'low_stock' || getStockStatus(item) === 'out_of_stock'
   ).length;
@@ -287,31 +326,26 @@ export default function OperationsWorkspace() {
     showToast('Payment Updated', `Marked service visit as ${status}.`, 'success');
   };
 
+  const handleDeleteServiceRecord = async (serviceRecordId: string, options: { restoreStock: boolean }) => {
+    const res = await deleteServiceRecord(serviceRecordId, options, BUSINESS_OWNER_ID);
+    const details = [
+      res.restoredStock ? `Stock restored (${res.restoredPartsCount} SKU)` : '',
+      res.reminderAction === 'rolled_back' && res.restoredReminderDate
+        ? 'Schedule rolled back'
+        : res.reminderAction === 'cleared'
+          ? 'Schedule cleared'
+          : res.reminderAction === 'superseded'
+            ? 'Reminder removed'
+            : '',
+    ].filter(Boolean).join(' · ');
+    showToast('Visit Deleted', details || 'Service visit removed from history.', 'warning');
+  };
+
   const handleSaveServiceRecord = async (
     recordData: any,
     customer: Customer,
-    usedParts?: { itemId: string; quantity: number }[]
-  ) => {
-    const effectiveOwnerId = BUSINESS_OWNER_ID;
-    const res = await recordCompletedServiceWithBill(recordData, effectiveOwnerId, customer);
-    const stockWarnings: string[] = [];
-    if (usedParts && usedParts.length > 0) {
-      for (const part of usedParts) {
-        try {
-          await adjustInventoryQuantity(
-            part.itemId,
-            -part.quantity,
-            `Used in service visit for ${customer.fullName}`,
-            effectiveOwnerId
-          );
-        } catch (err) {
-          console.warn(`Failed to deduct inventory for ${part.itemId}:`, err);
-          stockWarnings.push(part.itemId);
-        }
-      }
-    }
-    return { stockWarnings, serviceRecord: res.serviceRecord };
-  };
+    serviceId: string,
+  ) => recordCompletedServiceWithBill(recordData, BUSINESS_OWNER_ID, customer, serviceId);
 
   const handleArchiveToggle = async (customer: Customer) => {
     const effectiveOwnerId = BUSINESS_OWNER_ID;
@@ -325,7 +359,20 @@ export default function OperationsWorkspace() {
   const handleCustomerPauseToggle = async (customer: Customer) => {
     const effectiveOwnerId = BUSINESS_OWNER_ID;
     const isPaused = !customer.remindersPaused;
-    await updateCustomer(customer.id, { remindersPaused: isPaused }, effectiveOwnerId);
+    try {
+      await setCustomerRemindersPaused(customer.id, isPaused, effectiveOwnerId);
+      showToast(
+        isPaused ? 'Reminders paused' : 'Reminders resumed',
+        `${customer.fullName}’s reminders were ${isPaused ? 'paused' : 'resumed'}.`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(
+        'Reminder Update Error',
+        err?.message || 'Could not update reminder pause state.',
+        'error'
+      );
+    }
   };
 
   const handleTriggerDailyBatch = async () => {
@@ -393,6 +440,36 @@ export default function OperationsWorkspace() {
 
         {/* Main Content Area */}
         <main className="workspace-main flex-1">
+          {!otaBannerDismissed && otaBannerState?.pendingVersion && otaBannerState.pendingBundleId && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-4 p-3 rounded-[3px] border bg-[var(--color-sheet)] border-[var(--color-accent)] text-ink flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="space-y-0.5">
+                <p className="font-bold">Live update v{otaBannerState.pendingVersion} ready</p>
+                <p className="text-xs opacity-85">
+                  Downloaded in the background. Restart now or it will apply next time you reopen the app.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void applyPendingOtaUpdate(otaBannerState.pendingBundleId)}
+                  className="action action-primary"
+                >
+                  Restart &amp; apply
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOtaBannerDismissed(true)}
+                  className="action action-subtle"
+                >
+                  Later
+                </button>
+              </div>
+            </div>
+          )}
           {toast && (
             <div
               role="status"
@@ -538,6 +615,7 @@ export default function OperationsWorkspace() {
               settings={settings}
               onOpenCustomerDetail={(cust) => setSelectedCustomerForDetail(cust)}
               onUpdatePaymentStatus={handleUpdateServicePaymentStatus}
+              onDeleteServiceRecord={handleDeleteServiceRecord}
             />
           )}
 
@@ -553,6 +631,7 @@ export default function OperationsWorkspace() {
                 setReminderForWhatsApp(rem);
                 setCustomerForWhatsApp(cust);
               }}
+              onOpenRecordService={(cust) => handleOpenRecordService(cust)}
             />
           )}
 
@@ -652,6 +731,7 @@ export default function OperationsWorkspace() {
           isOpen={!!selectedReminderForAction}
         onClose={() => setSelectedReminderForAction(null)}
         reminder={selectedReminderForAction}
+        customerPaused={customers.find((c) => c.id === selectedReminderForAction.customerId)?.remindersPaused}
         onReschedule={async (remId, custId, newDate, reason) => {
           const effectiveOwnerId = BUSINESS_OWNER_ID;
           await rescheduleReminder(remId, custId, newDate, reason, effectiveOwnerId);

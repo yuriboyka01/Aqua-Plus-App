@@ -41,10 +41,16 @@ service cloud.firestore {
         isAuthorizedOwnerAccount();
     }
 
+    function hasCustomerAfterWrite(customerId) {
+      return customerId is string &&
+        existsAfter(/databases/$(database)/documents/customers/$(customerId));
+    }
+
     // Customer Validation
     function isValidCustomer(data) {
-      return data.keys().hasOnly(['id', 'customerId', 'fullName', 'primaryPhone', 'alternatePhone', 'address', 'locality', 'customerNotes', 'purifierBrand', 'purifierModel', 'installationDate', 'registrationDate', 'whatsappConsent', 'emailConsent', 'consentTimestamp', 'consentSource', 'status', 'defaultIntervalDays', 'lastServiceDate', 'nextReminderDate', 'remindersPaused', 'isSampleData', 'ownerId', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasOnly(['id', 'customerId', 'fullName', 'primaryPhone', 'alternatePhone', 'address', 'locality', 'customerNotes', 'purifierBrand', 'purifierModel', 'installationDate', 'registrationDate', 'whatsappConsent', 'emailConsent', 'consentTimestamp', 'consentSource', 'status', 'defaultIntervalDays', 'lastServiceDate', 'reminderServiceDate', 'nextReminderDate', 'remindersPaused', 'isSampleData', 'ownerId', 'createdAt', 'updatedAt']) &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+             (!('reminderServiceDate' in data) || (data.reminderServiceDate is string && data.reminderServiceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
              data.primaryPhone is string && data.primaryPhone.size() >= 5 && data.primaryPhone.size() <= 20 &&
              data.ownerId is string && data.ownerId.size() <= 128 &&
              (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
@@ -184,11 +190,11 @@ service cloud.firestore {
     }
 
     match /serviceRecords/{serviceRecordId} {
-      allow get: if isValidId(serviceRecordId) && isOwner(existing().ownerId);
+      allow get: if isValidId(serviceRecordId) && isAuthorizedOwnerAccount();
       allow list: if isAuthorizedOwnerAccount();
       allow create: if isValidId(serviceRecordId) &&
                       isOwner(incoming().ownerId) &&
-                      belongsToOwner(incoming().customerId, incoming().ownerId) &&
+                      hasCustomerAfterWrite(incoming().customerId) &&
                       isValidServiceRecord(incoming());
       allow update: if isValidId(serviceRecordId) &&
                       isOwner(existing().ownerId) &&
@@ -196,16 +202,16 @@ service cloud.firestore {
                       incoming().get('isSampleData', false) == existing().get('isSampleData', false) &&
                       belongsToOwner(incoming().customerId, incoming().ownerId) &&
                       isValidServiceRecord(incoming());
-      // Only sample data service records can be deleted; real records are immutable for audit integrity
-      allow delete: if isValidId(serviceRecordId) && isOwner(existing().ownerId) && existing().isSampleData == true;
+      // Authorized business owners can delete service records (auditEvents and messageAttempts remain append-only)
+      allow delete: if isValidId(serviceRecordId) && isOwner(existing().ownerId);
     }
 
     match /reminders/{reminderId} {
-      allow get: if isValidId(reminderId) && isOwner(existing().ownerId);
+      allow get: if isValidId(reminderId) && isAuthorizedOwnerAccount();
       allow list: if isAuthorizedOwnerAccount();
       allow create: if isValidId(reminderId) &&
                       isOwner(incoming().ownerId) &&
-                      belongsToOwner(incoming().customerId, incoming().ownerId) &&
+                      hasCustomerAfterWrite(incoming().customerId) &&
                       isValidReminder(incoming());
       allow update: if isValidId(reminderId) &&
                       isOwner(existing().ownerId) &&
@@ -272,7 +278,7 @@ service cloud.firestore {
     }
 
     match /inventory/{itemId} {
-      allow get: if isValidId(itemId) && isOwner(existing().ownerId);
+      allow get: if isValidId(itemId) && isAuthorizedOwnerAccount();
       allow list: if isAuthorizedOwnerAccount();
       allow create: if isValidId(itemId) &&
                       isOwner(incoming().ownerId) &&
@@ -283,6 +289,12 @@ service cloud.firestore {
                       incoming().get('isSampleData', false) == existing().get('isSampleData', false) &&
                       isValidInventoryItem(incoming());
       allow delete: if isValidId(itemId) && isOwner(existing().ownerId);
+    }
+
+    match /inventoryImports/{importId} {
+      allow get: if isValidId(importId) && isAuthorizedOwnerAccount();
+      allow create: if isValidId(importId) && isAuthorizedOwnerAccount() &&
+                      incoming().keys().hasOnly(['createdAt']) && incoming().createdAt is string;
     }
 
     match /wholesaleSales/{saleId} {

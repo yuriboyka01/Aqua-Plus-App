@@ -10,8 +10,11 @@ import {
   evaluateReminderEligibility,
   generateIdempotencyKey,
   buildDailyOwnerDigestSummary,
+  classifyReminderForQueue,
+  buildLatestWhatsAppAttemptsMap,
+  isCurrentReminderCycle,
 } from '../utils/businessLogic.ts';
-import { getTodayKolkata, getDaysUntilDate } from '../utils/dateUtils.ts';
+import { getTodayKolkata } from '../utils/dateUtils.ts';
 import { sendWhatsAppTemplateMessage, getWhatsAppIntegrationStatus, getWhatsAppConfig } from './whatsappAdapter.ts';
 import { sendOwnerDailyReportEmail } from './emailAdapter.ts';
 
@@ -53,7 +56,9 @@ export async function executeScheduledDailyBatch(params: {
   pastAttempts: MessageAttempt[];
   settings: AppSettings;
   ownerId: string;
-  claimDispatch?: (idempotencyKey: string) => Promise<boolean>;
+  claimDispatch?: (idempotencyKey: string, reminder: Reminder) => Promise<boolean>;
+  authorizeDispatch?: (key: string, reminder: Reminder) => Promise<Customer | null>;
+  loadDigestSettings?: () => Promise<AppSettings>;
   onDispatchResult?: DispatchResultHandler;
   dispatchMessage?: typeof sendWhatsAppTemplateMessage;
   whatsappConfigured?: boolean;
@@ -95,8 +100,8 @@ export async function executeScheduledDailyBatch(params: {
       ? serviceRecords.find((service) => service.id === rem.serviceRecordId && service.customerId === rem.customerId)
       : undefined;
     const currentCycle = !!cust?.lastServiceDate && !!cust?.nextReminderDate &&
-      rem.lastServiceDate === cust.lastServiceDate && rem.reminderDate === cust.nextReminderDate &&
-      (!rem.serviceRecordId || (!!linkedService && linkedService.serviceDate === cust.lastServiceDate));
+      isCurrentReminderCycle(rem, cust) &&
+      (!rem.serviceRecordId || linkedService?.serviceDate === rem.lastServiceDate);
     if (!currentCycle) {
       skippedCount++;
       const reason = 'Reminder does not match the customer current service cycle.';
@@ -113,17 +118,25 @@ export async function executeScheduledDailyBatch(params: {
         rem.reminderDate
       );
 
-      if (claimDispatch && !(await claimDispatch(idempotencyKey))) {
+      if (claimDispatch && !(await claimDispatch(idempotencyKey, rem))) {
         skippedCount++;
         const reason = 'This reminder has already been claimed by a previous batch run.';
         skipReasons[reason] = (skipReasons[reason] || 0) + 1;
         continue;
       }
 
+      const recipient = params.authorizeDispatch ? await params.authorizeDispatch(idempotencyKey, rem) : cust;
+      if (!recipient) {
+        skippedCount++;
+        const reason = 'Dispatch authorization changed before submission.';
+        skipReasons[reason] = (skipReasons[reason] || 0) + 1;
+        continue;
+      }
+
       // Attempt dispatch
       const dispatchResult = await dispatchMessage({
-        recipientPhone: cust.primaryPhone,
-        customerName: cust.fullName,
+        recipientPhone: recipient.primaryPhone,
+        customerName: recipient.fullName,
         lastServiceDate: rem.lastServiceDate || 'previous visit',
         businessPhone: settings.primaryPhone,
       });
@@ -132,8 +145,8 @@ export async function executeScheduledDailyBatch(params: {
         messagesSent++;
         createdAttempts.push({
           customerId: cust.id,
-          customerName: cust.fullName,
-          customerPhone: cust.primaryPhone,
+          customerName: recipient.fullName,
+          customerPhone: recipient.primaryPhone,
           reminderId: rem.id,
           serviceRecordId: rem.serviceRecordId,
           idempotencyKey,
@@ -159,8 +172,8 @@ export async function executeScheduledDailyBatch(params: {
         if (outcomeUnknown) unknownOutcomes++;
         createdAttempts.push({
           customerId: cust.id,
-          customerName: cust.fullName,
-          customerPhone: cust.primaryPhone,
+          customerName: recipient.fullName,
+          customerPhone: recipient.primaryPhone,
           reminderId: rem.id,
           serviceRecordId: rem.serviceRecordId,
           idempotencyKey,
@@ -191,14 +204,30 @@ export async function executeScheduledDailyBatch(params: {
 
   // 2. Prepare metrics for Daily Report
   const completedToday = serviceRecords.filter((s) => s.serviceDate === today);
-  const activeReminders = reminders.filter((r) => r.status !== 'superseded');
-  const dueToday = activeReminders.filter((r) => r.reminderDate === today);
-  const overdueList = activeReminders.filter((r) => getDaysUntilDate(r.reminderDate) < 0 && r.status !== 'sent');
-  const upcomingNext14 = activeReminders.filter((r) => {
-    const days = getDaysUntilDate(r.reminderDate);
-    return days > 0 && days <= 14;
-  });
-  const manualContactsToday = reminders.filter((r) => r.status === 'contacted_manually');
+  const latestAttempts = buildLatestWhatsAppAttemptsMap(pastAttempts);
+  const dueToday: Reminder[] = [];
+  const overdueList: Reminder[] = [];
+  const upcomingNext14: Reminder[] = [];
+  const manualContactsToday: Reminder[] = [];
+  for (const r of reminders) {
+    const classification = classifyReminderForQueue(
+      r,
+      customerMap.get(r.customerId),
+      today,
+      latestAttempts.get(r.id)
+    );
+    if (classification.bucket === 'due_today') dueToday.push(r);
+    else if (classification.bucket === 'overdue') overdueList.push(r);
+    else if (
+      classification.bucket === 'upcoming' &&
+      classification.daysUntil !== null &&
+      classification.daysUntil <= 14
+    ) {
+      upcomingNext14.push(r);
+    } else if (classification.bucket === 'contacted_manually') {
+      manualContactsToday.push(r);
+    }
+  }
   const consentNeedingAttention = customers.filter(
     (c) => c.status === 'active' && !c.whatsappConsent
   );
@@ -227,10 +256,11 @@ export async function executeScheduledDailyBatch(params: {
   });
 
   // 4. Attempt Email Dispatch to Owner
+  const digestSettings = params.loadDigestSettings ? await params.loadDigestSettings() : settings;
   let emailDeliveryStatus = 'not_configured';
-  if (settings.ownerNotificationEmail && settings.ownerEmailConfirmed) {
+  if (digestSettings.scheduledProcessingEnabled && digestSettings.ownerNotificationEmail && digestSettings.ownerEmailConfirmed) {
     const emailResult = await sendOwnerDailyReportEmail({
-      recipientEmail: settings.ownerNotificationEmail,
+      recipientEmail: digestSettings.ownerNotificationEmail,
       subject: `[AquaPlus Daily Digest] ${today} - ${dueToday.length} Due, ${overdueList.length} Overdue`,
       textContent: reportSummary,
       reportDate: today,
@@ -241,7 +271,7 @@ export async function executeScheduledDailyBatch(params: {
   const ownerReport: Omit<OwnerReport, 'id'> = {
     reportDate: today,
     generatedAt: runTimestamp,
-    recipientEmail: settings.ownerNotificationEmail || settings.businessEmail,
+    recipientEmail: digestSettings.ownerNotificationEmail || digestSettings.businessEmail,
     status: emailDeliveryStatus as any,
     totalCustomers: customers.filter((c) => c.status === 'active').length,
     completedToday: completedToday.length,

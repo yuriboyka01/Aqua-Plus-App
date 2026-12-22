@@ -1,16 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Customer, MessageAttempt, Reminder } from '../types';
-import { formatDisplayDate, getDaysUntilDate, getTodayKolkata } from '../utils/dateUtils';
+import { formatDisplayDate, getDaysUntilDate, getTodayKolkata, normalizeDateKey } from '../utils/dateUtils';
 import { displayName } from '../utils/displayName';
+import { buildLatestWhatsAppAttemptsMap, classifyReminderForQueue, isCurrentReminderCycle } from '../utils/businessLogic';
 import { EmptyState, PageHeading, Reveal, SearchField } from '../components/OperationsUI';
 
 const views = [
   ['due_today', 'Due today', 'No reminders due today', 'Check Upcoming for the next maintenance dates.'],
   ['overdue', 'Overdue', 'No overdue reminders', 'Past-due reminders awaiting action will appear here.'],
   ['upcoming', 'Upcoming', 'No upcoming reminders', 'Future maintenance dates will appear after visits are logged.'],
-  ['sent', 'Delivered', 'No confirmed deliveries', 'WhatsApp reminders with a delivery or read receipt will appear here.'],
+  ['sent', 'Sent / Delivered', 'No sent reminders', 'WhatsApp reminders accepted by Meta or confirmed delivered will appear here.'],
   ['failed', 'Failed', 'No failed reminders', 'Reminders with a send or delivery failure will appear here.'],
-  ['paused', 'Paused', 'No paused reminders', 'Reminders paused from Manage will appear here.'],
+  ['paused', 'Paused', 'No paused reminders', 'Reminders paused from Manage or the customer profile will appear here.'],
   ['all', 'All', 'No reminders yet', 'A maintenance reminder is created when you log a visit.'],
 ] as const;
 
@@ -24,6 +25,7 @@ interface Props {
   onOpenCustomerDetail: (customer: Customer) => void;
   onOpenReminderAction: (reminder: Reminder) => void;
   onOpenWhatsAppPreview: (reminder: Reminder, customer: Customer) => void;
+  onOpenRecordService?: (customer: Customer) => void;
 }
 
 function delivered(attempt?: MessageAttempt) {
@@ -35,64 +37,74 @@ function failed(reminder: Reminder, attempt?: MessageAttempt) {
     reminder.status === 'failed' || reminder.messageStatus === 'failed';
 }
 
-function displayState(reminder: Reminder, attempt?: MessageAttempt): [string, string] {
+function displayState(reminder: Reminder, customer?: Customer, attempt?: MessageAttempt): [string, string] {
   if (reminder.status === 'superseded') return ['Superseded', 'neutral'];
-  if (reminder.status === 'paused') return ['Paused', 'neutral'];
-  if (reminder.status === 'contacted_manually') return ['Contact logged', 'ok'];
   if (delivered(attempt)) return [attempt?.providerDeliveryStatus === 'read' ? 'Read' : 'Delivered', 'ok'];
   if (failed(reminder, attempt)) return ['Send or delivery failed', 'danger'];
   if (reminder.status === 'sent' || reminder.messageStatus === 'sent') return ['Accepted by Meta', 'ok'];
+  if (reminder.status === 'contacted_manually') return ['Contact logged', 'ok'];
+  if (reminder.status === 'paused' || customer?.remindersPaused) return ['Paused', 'neutral'];
   const days = getDaysUntilDate(reminder.reminderDate);
+  if (!Number.isFinite(days)) return ['Invalid date', 'neutral'];
   if (days < 0) return [`${Math.abs(days)}d overdue`, 'danger'];
   return days === 0 ? ['Due today', 'warn'] : [`In ${days}d`, 'neutral'];
 }
 
 export function RemindersQueuePage({ reminders, customers, messageAttempts, initialView = 'due_today',
-  onOpenCustomerDetail, onOpenReminderAction, onOpenWhatsAppPreview }: Props) {
+  onOpenCustomerDetail, onOpenReminderAction, onOpenWhatsAppPreview, onOpenRecordService }: Props) {
   const [view, setView] = useState<QueueView>(initialView);
   const [search, setSearch] = useState('');
+  useEffect(() => {
+    setView(initialView);
+  }, [initialView]);
   const today = getTodayKolkata();
   const customerMap = useMemo(() => new Map(customers.map(customer => [customer.id, customer])), [customers]);
-  const latestAttempts = useMemo(() => {
-    const latest = new Map<string, MessageAttempt>();
-    for (const attempt of messageAttempts) {
-      if (!attempt.reminderId || attempt.provider !== 'whatsapp_cloud_api') continue;
-      const previous = latest.get(attempt.reminderId);
-      if (!previous || attempt.attemptedAt > previous.attemptedAt) latest.set(attempt.reminderId, attempt);
-    }
-    return latest;
-  }, [messageAttempts]);
+  const latestAttempts = useMemo(() => buildLatestWhatsAppAttemptsMap(messageAttempts), [messageAttempts]);
 
   const groups = useMemo(() => {
-    const result: Record<QueueView, Reminder[]> = { overdue: [], due_today: [], upcoming: [], sent: [], failed: [], paused: [], all: reminders };
+    const result: Record<QueueView, Reminder[]> = { overdue: [], due_today: [], upcoming: [], sent: [], failed: [], paused: [], all: [] };
     for (const reminder of reminders) {
-      if (reminder.status === 'superseded') continue;
       const attempt = latestAttempts.get(reminder.id);
-      if (delivered(attempt)) result.sent.push(reminder);
-      else if (failed(reminder, attempt)) result.failed.push(reminder);
-      if (reminder.status === 'paused') result.paused.push(reminder);
-      if (['paused', 'sent', 'contacted_manually'].includes(reminder.status)) continue;
-      if (reminder.reminderDate === today) result.due_today.push(reminder);
-      else if (reminder.reminderDate < today) result.overdue.push(reminder);
-      else result.upcoming.push(reminder);
+      const classification = classifyReminderForQueue(
+        reminder,
+        customerMap.get(reminder.customerId),
+        today,
+        attempt
+      );
+      if (!classification.isVisibleInAll) continue;
+      result.all.push(reminder);
+      if (
+        classification.bucket === 'overdue' ||
+        classification.bucket === 'due_today' ||
+        classification.bucket === 'upcoming' ||
+        classification.bucket === 'paused' ||
+        classification.bucket === 'sent' ||
+        classification.bucket === 'failed'
+      ) {
+        result[classification.bucket].push(reminder);
+      }
     }
     return result;
-  }, [latestAttempts, reminders, today]);
+  }, [latestAttempts, reminders, today, customerMap]);
 
   const query = search.trim().toLowerCase();
   const displayed = groups[view].filter(reminder => [reminder.customerName, reminder.customerPhone, reminder.customerLocality]
     .some(value => value?.toLowerCase().includes(query)));
   const dayGroups = new Map<string, Reminder[]>();
-  [...displayed].sort((a, b) => a.reminderDate.localeCompare(b.reminderDate)).forEach(reminder => {
-    const existing = dayGroups.get(reminder.reminderDate);
-    if (existing) existing.push(reminder);
-    else dayGroups.set(reminder.reminderDate, [reminder]);
-  });
+  [...displayed]
+    .sort((a, b) => (normalizeDateKey(a.reminderDate) || a.reminderDate).localeCompare(normalizeDateKey(b.reminderDate) || b.reminderDate))
+    .forEach(reminder => {
+      const key = normalizeDateKey(reminder.reminderDate) || reminder.reminderDate;
+      const existing = dayGroups.get(key);
+      if (existing) existing.push(reminder);
+      else dayGroups.set(key, [reminder]);
+    });
   const [, label, emptyTitle, emptyDetail] = views.find(([id]) => id === view)!;
 
   const formatRelativeDay = (date: string) => {
-    if (date === today) return 'Today';
+    if (normalizeDateKey(date) === today) return 'Today';
     const days = getDaysUntilDate(date);
+    if (!Number.isFinite(days)) return 'Invalid date';
     if (days === -1) return 'Yesterday';
     if (days < -1) return `${Math.abs(days)}d ago`;
     if (days === 1) return 'Tomorrow';
@@ -125,7 +137,7 @@ export function RemindersQueuePage({ reminders, customers, messageAttempts, init
           <ul className="register-list">{entries.map(reminder => {
             const customer = customerMap.get(reminder.customerId);
             const name = displayName(reminder.customerName);
-            const [state, tone] = displayState(reminder, latestAttempts.get(reminder.id));
+            const [state, tone] = displayState(reminder, customer, latestAttempts.get(reminder.id));
             const purifier = [customer?.purifierBrand, customer?.purifierModel].filter(Boolean).join(' ');
             const meta = [reminder.customerLocality, purifier, reminder.serviceCategory || 'Routine Filter Change']
               .filter(Boolean)
@@ -156,9 +168,6 @@ export function RemindersQueuePage({ reminders, customers, messageAttempts, init
                 )}
               </div>
               <div className="register-row-aside">
-                {reminder.reminderDate !== date && (
-                  <span className="register-row-date">{formatDisplayDate(reminder.reminderDate)}</span>
-                )}
                 <div className="register-row-footer">
                   {isStamp ? (
                     <span className="stamp-overdue">{state}</span>
@@ -167,9 +176,14 @@ export function RemindersQueuePage({ reminders, customers, messageAttempts, init
                   )}
                   {reminder.status !== 'superseded' && <div className="register-row-text-actions">
                     <a href={`tel:${reminder.customerPhone}`} aria-label={`Call ${name}`}>Call</a>
-                    {customer && (
+                    {customer && isCurrentReminderCycle(reminder, customer) && (
                       <button type="button" onClick={() => onOpenWhatsAppPreview(reminder, customer)}>
                         WhatsApp
+                      </button>
+                    )}
+                    {customer && onOpenRecordService && !['sent', 'contacted_manually'].includes(reminder.status) && (
+                      <button type="button" onClick={() => onOpenRecordService(customer)}>
+                        Log
                       </button>
                     )}
                     <button type="button" onClick={() => onOpenReminderAction(reminder)}>

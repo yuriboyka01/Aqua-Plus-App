@@ -1,5 +1,5 @@
 import { Customer, ServiceRecord, Reminder, AppSettings, MessageAttempt, InventoryItem } from '../types/index.ts';
-import { formatDisplayDate, getDaysSinceDate, getDaysUntilDate, getTodayKolkata } from './dateUtils.ts';
+import { formatDisplayDate, getDaysSinceDate, getDaysUntilDate, getTodayKolkata, normalizeDateKey } from './dateUtils.ts';
 
 /**
  * Normalizes phone numbers to comparable digits (e.g., "+91 70103 29920" -> "7010329920")
@@ -86,6 +86,120 @@ export interface EligibilityCheckResult {
   reasons: string[];
 }
 
+export function isCurrentReminderCycle(reminder: Reminder, customer: Customer | undefined): boolean {
+  if (!customer || reminder.customerId !== customer.id) return false;
+  const cycleDate = normalizeDateKey(customer.reminderServiceDate || customer.lastServiceDate);
+  const nextDate = normalizeDateKey(customer.nextReminderDate);
+  const remLastDate = normalizeDateKey(reminder.lastServiceDate);
+  const remDate = normalizeDateKey(reminder.reminderDate);
+  return Boolean(cycleDate && nextDate && remLastDate === cycleDate && remDate === nextDate);
+}
+
+export type QueueBucket =
+  | 'overdue'
+  | 'due_today'
+  | 'upcoming'
+  | 'paused'
+  | 'sent'
+  | 'failed'
+  | 'contacted_manually'
+  | 'superseded'
+  | 'inactive';
+
+export interface ReminderQueueClassification {
+  bucket: QueueBucket;
+  daysUntil: number | null;
+  normalizedDate: string | null;
+  isActionable: boolean;
+  isVisibleInAll: boolean;
+  isCurrentCycle: boolean;
+  isArchivedCustomer: boolean;
+  isPaused: boolean;
+  isDelivered: boolean;
+  isFailed: boolean;
+}
+
+/**
+ * Returns the latest WhatsApp Cloud API attempt per reminderId.
+ */
+export function buildLatestWhatsAppAttemptsMap(
+  messageAttempts: MessageAttempt[]
+): Map<string, MessageAttempt> {
+  const latest = new Map<string, MessageAttempt>();
+  for (const attempt of messageAttempts) {
+    if (!attempt.reminderId || attempt.provider !== 'whatsapp_cloud_api') continue;
+    const previous = latest.get(attempt.reminderId);
+    if (!previous || attempt.attemptedAt > previous.attemptedAt) {
+      latest.set(attempt.reminderId, attempt);
+    }
+  }
+  return latest;
+}
+
+/**
+ * Single source of truth for classifying reminders across Today, Sidebar/Navbar badges,
+ * Reminder Queue tabs, and Daily Report digests.
+ */
+export function classifyReminderForQueue(
+  reminder: Reminder,
+  customer: Customer | undefined,
+  todayStr: string = getTodayKolkata(),
+  latestAttempt?: Pick<MessageAttempt, 'status' | 'providerDeliveryStatus'>
+): ReminderQueueClassification {
+  const isDelivered =
+    latestAttempt?.providerDeliveryStatus === 'read' ||
+    latestAttempt?.providerDeliveryStatus === 'delivered';
+  const isFailed =
+    latestAttempt?.providerDeliveryStatus === 'failed' ||
+    latestAttempt?.status === 'failed' ||
+    reminder.status === 'failed' ||
+    reminder.messageStatus === 'failed';
+  const isArchivedCustomer = customer?.status === 'archived';
+  const isCurrentCycle = isCurrentReminderCycle(reminder, customer);
+  const isPaused = reminder.status === 'paused' || Boolean(customer?.remindersPaused);
+  const normalizedDate = normalizeDateKey(reminder.reminderDate);
+  const rawDays = normalizedDate ? getDaysUntilDate(normalizedDate, todayStr) : Number.NaN;
+  const daysUntil = Number.isFinite(rawDays) ? rawDays : null;
+
+  let bucket: QueueBucket;
+  if (reminder.status === 'superseded') {
+    bucket = 'superseded';
+  } else if (isDelivered) {
+    bucket = 'sent';
+  } else if (isFailed) {
+    bucket = 'failed';
+  } else if (reminder.status === 'sent' || reminder.messageStatus === 'sent') {
+    bucket = 'sent';
+  } else if (reminder.status === 'contacted_manually') {
+    bucket = 'contacted_manually';
+  } else if (isArchivedCustomer) {
+    bucket = 'inactive';
+  } else if (!isCurrentCycle || daysUntil === null) {
+    bucket = 'inactive';
+  } else if (isPaused) {
+    bucket = 'paused';
+  } else if (daysUntil < 0) {
+    bucket = 'overdue';
+  } else if (daysUntil === 0) {
+    bucket = 'due_today';
+  } else {
+    bucket = 'upcoming';
+  }
+
+  return {
+    bucket,
+    daysUntil,
+    normalizedDate,
+    isActionable: bucket === 'overdue' || bucket === 'due_today' || bucket === 'upcoming',
+    isVisibleInAll: bucket !== 'superseded',
+    isCurrentCycle,
+    isArchivedCustomer,
+    isPaused,
+    isDelivered,
+    isFailed,
+  };
+}
+
 export function evaluateReminderEligibility(
   reminder: Reminder,
   customer: Customer | undefined,
@@ -113,7 +227,8 @@ export function evaluateReminderEligibility(
 
   // A reminder is current only when its service date and scheduled date match
   // the customer snapshot. Missing legacy links fail closed when service dates exist.
-  if (customer.lastServiceDate && reminder.lastServiceDate !== customer.lastServiceDate) {
+  if ((customer.reminderServiceDate || customer.lastServiceDate) &&
+      reminder.lastServiceDate !== (customer.reminderServiceDate || customer.lastServiceDate)) {
     reasons.push('Reminder does not match the customer’s current service cycle.');
   }
   if (customer.nextReminderDate && reminder.reminderDate !== customer.nextReminderDate) {
@@ -124,7 +239,7 @@ export function evaluateReminderEligibility(
     reasons.push('Reminders are currently paused for this customer.');
   }
 
-  if (!customer.whatsappConsent) {
+  if (customer.whatsappConsent !== true) {
     reasons.push('Customer has not provided recorded consent for WhatsApp reminders.');
   }
 
@@ -135,7 +250,9 @@ export function evaluateReminderEligibility(
 
   // Check if due or overdue (reminderDate <= today)
   const daysUntil = getDaysUntilDate(reminder.reminderDate);
-  if (daysUntil > 0) {
+  if (!Number.isFinite(daysUntil)) {
+    reasons.push('Reminder date is invalid.');
+  } else if (daysUntil > 0) {
     reasons.push(`Service is not due yet (due in ${daysUntil} days on ${formatDisplayDate(reminder.reminderDate)}).`);
   }
 

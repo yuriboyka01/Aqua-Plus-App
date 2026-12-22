@@ -26,6 +26,7 @@ import {
   AuditEvent,
   AuditEntityType,
   InventoryItem,
+  ScannedItemSuggestion,
   WholesaleSale,
   WholesaleSaleInput,
   CustomerBill,
@@ -36,7 +37,7 @@ import {
   validateCustomerBill,
 } from '../types';
 import { BUSINESS_OWNER_ID, DEFAULT_SETTINGS } from '../lib/constants';
-import { calculateNextReminderDate, getTodayKolkata } from '../utils/dateUtils';
+import { calculateNextReminderDate, determineReminderStatus, getTodayKolkata } from '../utils/dateUtils';
 import { shouldSupersedeReminder } from '../utils/businessLogic';
 
 /**
@@ -230,6 +231,7 @@ export interface CompletedServiceWrites {
     lastServiceDate: string;
     updatedAt: string;
     nextReminderDate?: string;
+    reminderServiceDate?: string;
   };
   newReminder: Reminder | null;
   shouldUpdateReminders: boolean;
@@ -249,7 +251,8 @@ export function buildCompletedServiceWrites(
   const serviceId = options.serviceId ?? generateDocId('srv');
   const nowIso = options.nowIso ?? new Date().toISOString();
   const finalReminderDate = recordData.nextReminderDate?.trim() || undefined;
-  const shouldUpdateReminders = Boolean(finalReminderDate);
+  const previousCycleDate = customer.reminderServiceDate || (customer.nextReminderDate ? customer.lastServiceDate : undefined);
+  const shouldUpdateReminders = Boolean(finalReminderDate && (!previousCycleDate || recordData.serviceDate >= previousCycleDate));
   const datePart = (recordData.serviceDate || getTodayKolkata()).replace(/-/g, '').slice(2);
   const billNumber =
     recordData.billNumber?.trim() || `SV-${datePart}-${serviceId.slice(-4).toUpperCase()}`;
@@ -270,16 +273,20 @@ export function buildCompletedServiceWrites(
   const newServiceRecord = rawRecord as unknown as ServiceRecord;
 
   const customerUpdate: CompletedServiceWrites['customerUpdate'] = {
-    lastServiceDate: recordData.serviceDate,
+    lastServiceDate: customer.lastServiceDate && customer.lastServiceDate > recordData.serviceDate
+      ? customer.lastServiceDate : recordData.serviceDate,
     updatedAt: nowIso,
   };
-  if (finalReminderDate) {
+  if (finalReminderDate && shouldUpdateReminders) {
     customerUpdate.nextReminderDate = finalReminderDate;
+    customerUpdate.reminderServiceDate = recordData.serviceDate;
+  } else if (previousCycleDate) {
+    customerUpdate.reminderServiceDate = previousCycleDate;
   }
 
   let reminderId: string | null = null;
   let newReminder: Reminder | null = null;
-  if (finalReminderDate) {
+  if (finalReminderDate && shouldUpdateReminders) {
     reminderId = options.reminderId ?? generateDocId('rem');
     newReminder = {
       id: reminderId,
@@ -291,7 +298,7 @@ export function buildCompletedServiceWrites(
       serviceCategory: recordData.serviceCategory,
       lastServiceDate: recordData.serviceDate,
       reminderDate: finalReminderDate,
-      status: 'upcoming',
+      status: determineReminderStatus(finalReminderDate, Boolean(customer.remindersPaused)),
       messageStatus: 'not_sent',
       ownerId,
       createdAt: nowIso,
@@ -312,65 +319,71 @@ export function buildCompletedServiceWrites(
 export async function recordCompletedServiceWithBill(
   recordData: Omit<ServiceRecord, 'id' | 'createdAt' | 'updatedAt'>,
   ownerId: string,
-  customer: Customer
-): Promise<{ serviceId: string; billNumber: string; serviceRecord: ServiceRecord }> {
-  const sPath = 'serviceRecords';
-  const cPath = 'customers';
-  const rPath = 'reminders';
+  customer: Customer,
+  serviceId = generateDocId('srv')
+): Promise<{ serviceId: string; billNumber: string; serviceRecord: ServiceRecord; reminderDate?: string }> {
+  const serviceRef = doc(db, 'serviceRecords', serviceId);
+  const customerRef = doc(db, 'customers', customer.id);
+  const reminderRef = doc(db, 'reminders', `rem_${serviceId}`);
+  const auditRef = doc(db, 'auditEvents', `service_${serviceId}`);
+  const nowIso = new Date().toISOString();
 
-  const {
-    serviceId,
-    reminderId,
-    newServiceRecord,
-    customerUpdate,
-    newReminder,
-    shouldUpdateReminders,
-  } = buildCompletedServiceWrites(recordData, ownerId, customer);
-  const nowIso = newServiceRecord.updatedAt;
-
+  if (recordData.customerId !== customer.id) throw new Error('The visit does not match the selected customer.');
+  const requestedParts = new Map<string, number>();
+  for (const part of recordData.partsUsed || []) {
+    if (!part.itemId || !Number.isSafeInteger(part.quantity) || part.quantity <= 0) {
+      throw new Error('Stock parts require a valid item and quantity.');
+    }
+    requestedParts.set(part.itemId, (requestedParts.get(part.itemId) || 0) + part.quantity);
+  }
   try {
-    const batch = writeBatch(db);
-    if (shouldUpdateReminders) {
-      const oldReminders = await getDocs(query(collection(db, rPath), where('customerId', '==', customer.id)));
-      oldReminders.docs.forEach((reminderSnap) => {
-        const reminder = reminderSnap.data() as Reminder;
-        if (shouldSupersedeReminder(reminder.status)) {
-          batch.update(reminderSnap.ref, { status: 'superseded', updatedAt: nowIso });
+    return await runTransaction(db, async (transaction) => {
+      const [existing, latest] = await Promise.all([transaction.get(serviceRef), transaction.get(customerRef)]);
+      if (existing.exists()) {
+        const saved = existing.data() as ServiceRecord;
+        if (saved.customerId !== customer.id) throw new Error('This visit ID belongs to a different customer.');
+        const reminderDoc = await transaction.get(reminderRef);
+        return { serviceId, billNumber: saved.billNumber || serviceId, serviceRecord: saved, reminderDate: reminderDoc.data()?.reminderDate };
+      }
+      if (!latest.exists()) throw new Error('Customer no longer exists.');
+      const current = { ...latest.data(), id: latest.id } as Customer;
+      const { newServiceRecord, customerUpdate, newReminder } = buildCompletedServiceWrites(
+        recordData, ownerId, current, { serviceId, reminderId: reminderRef.id, nowIso },
+      );
+      const previousReminders = newReminder
+        ? await getDocsFromServer(query(collection(db, 'reminders'), where('customerId', '==', customer.id)))
+        : null;
+      const [oldReminders, stock] = await Promise.all([
+        Promise.all((previousReminders?.docs ?? []).map((snapshot) => transaction.get(snapshot.ref))),
+        Promise.all([...requestedParts].map(async ([id, quantity]) => ({
+          quantity, snapshot: await transaction.get(doc(db, 'inventory', id)),
+        }))),
+      ]);
+
+      for (const { quantity, snapshot } of stock) {
+        if (!snapshot.exists()) throw new Error('A selected spare part no longer exists in stock.');
+        const item = snapshot.data() as InventoryItem;
+        if (!Number.isFinite(item.quantity) || item.quantity < quantity) {
+          throw new Error(`Insufficient stock for ${item.name}. ${item.quantity} available, ${quantity} requested.`);
         }
+        transaction.update(snapshot.ref, buildInventoryQuantityUpdate(item, item.quantity - quantity, nowIso));
+      }
+      for (const old of oldReminders) {
+        if (old.exists() && shouldSupersedeReminder(old.data().status)) {
+          transaction.update(old.ref, { status: 'superseded', updatedAt: nowIso });
+        }
+      }
+      transaction.set(serviceRef, newServiceRecord);
+      transaction.update(customerRef, customerUpdate);
+      if (newReminder) transaction.set(reminderRef, newReminder);
+      transaction.set(auditRef, {
+        id: auditRef.id, action: 'SERVICE_RECORDED', details: `Recorded service visit ${serviceId}.`,
+        entityType: 'ServiceRecord', entityId: serviceId, ownerId, timestamp: nowIso,
       });
-    }
-
-    // 1. Save historical service record
-    batch.set(doc(db, sPath, serviceId), newServiceRecord);
-
-    // 2. Update customer's latest service metrics (preserving nextReminderDate when no reminder is set)
-    batch.update(doc(db, cPath, customer.id), customerUpdate);
-
-    // 3. Create scheduled reminder only when spun filter changed
-    if (newReminder && reminderId) {
-      batch.set(doc(db, rPath, reminderId), newReminder);
-    }
-
-    await batch.commit();
-
-    const reminderNote = newReminder
-      ? `Next reminder set to ${newReminder.reminderDate}.`
-      : 'No reminder set (spun filter not changed).';
-    await recordAuditEvent(
-      'SERVICE_RECORDED',
-      `Recorded ${recordData.serviceCategory} for ${customer.fullName} (₹${recordData.totalAmount}). ${reminderNote}`,
-      'ServiceRecord',
-      serviceId,
-      ownerId
-    );
-
-    return {
-      serviceId,
-      billNumber: newServiceRecord.billNumber || serviceId,
-      serviceRecord: newServiceRecord,
-    };
+      return { serviceId, billNumber: newServiceRecord.billNumber || serviceId, serviceRecord: newServiceRecord, reminderDate: newReminder?.reminderDate };
+    });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `${sPath}/${serviceId}`);
+    handleFirestoreError(err, OperationType.WRITE, serviceRef.path);
   }
 }
 
@@ -381,6 +394,236 @@ export async function recordCompletedService(
 ): Promise<string> {
   const result = await recordCompletedServiceWithBill(recordData, ownerId, customer);
   return result.serviceId;
+}
+
+export interface DeleteServiceRecordResult {
+  deletedServiceId: string;
+  restoredStock: boolean;
+  restoredPartsCount: number;
+  skippedMissingItems: string[];
+  reminderAction: 'none' | 'superseded' | 'rolled_back' | 'cleared';
+  restoredReminderDate?: string;
+}
+
+/**
+ * Deletes a service visit inside a single atomic Firestore transaction:
+ * - Optionally restores deducted `partsUsed` quantities back into `inventory`
+ * - Recomputes `customers/{id}.lastServiceDate` from remaining visits (or clears it)
+ * - Only rolls back / clears `nextReminderDate` + `reminderServiceDate` if the deleted
+ *   visit owned the customer's current reminder cycle (supersedes linked active reminders
+ *   and creates a fresh reminder pointing to the previous maintenance visit if one exists)
+ * - Leaves `auditEvents` and `messageAttempts` append-only
+ */
+export async function deleteServiceRecord(
+  serviceId: string,
+  options: { restoreStock?: boolean } = { restoreStock: true },
+  ownerId: string = BUSINESS_OWNER_ID
+): Promise<DeleteServiceRecordResult> {
+  const trimmedId = serviceId?.trim();
+  if (!trimmedId) {
+    throw new Error('A valid service visit ID is required.');
+  }
+
+  const path = 'serviceRecords';
+  const serviceRef = doc(db, path, trimmedId);
+  const nowIso = new Date().toISOString();
+
+  let customerId: string;
+  try {
+    const initialSnap = await withTimeout(getDoc(serviceRef));
+    if (!initialSnap.exists()) {
+      throw new Error(`Service visit "${trimmedId}" was not found or has already been deleted.`);
+    }
+    customerId = String((initialSnap.data() as ServiceRecord).customerId || '').trim();
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('was not found')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.DELETE, `${path}/${trimmedId}`);
+  }
+
+  // Client SDK transactions cannot run queries directly, so pre-fetch related docs
+  // and re-read their refs inside runTransaction for atomic consistency.
+  const [customerServicesSnap, customerRemindersSnap] = customerId
+    ? await Promise.all([
+        withTimeout(getDocsFromServer(query(collection(db, 'serviceRecords'), where('customerId', '==', customerId)))),
+        withTimeout(getDocsFromServer(query(collection(db, 'reminders'), where('customerId', '==', customerId)))),
+      ])
+    : [null, null];
+
+  try {
+    const result = await withTimeout(
+      runTransaction(db, async (transaction): Promise<DeleteServiceRecordResult> => {
+        let restoredStock = false;
+        let restoredPartsCount = 0;
+        let skippedMissingItems: string[] = [];
+        let reminderAction: DeleteServiceRecordResult['reminderAction'] = 'none';
+        let restoredReminderDate: string | undefined;
+
+        // 1. All reads before any writes
+        const serviceSnap = await transaction.get(serviceRef);
+        if (!serviceSnap.exists()) {
+          throw new Error(`Service visit "${trimmedId}" was not found or has already been deleted.`);
+        }
+        const rec = { ...serviceSnap.data(), id: serviceSnap.id } as ServiceRecord;
+        const targetCustomerId = String(rec.customerId || '').trim();
+        if (customerId && targetCustomerId !== customerId) {
+          throw new Error('This visit changed customer ownership while deleting. Please try again.');
+        }
+
+        const customerRef = targetCustomerId ? doc(db, 'customers', targetCustomerId) : null;
+        const [customerSnap, otherServiceSnaps, reminderSnaps] = await Promise.all([
+          customerRef ? transaction.get(customerRef) : Promise.resolve(null),
+          Promise.all(
+            (customerServicesSnap?.docs ?? [])
+              .filter((d) => d.id !== trimmedId)
+              .map((d) => transaction.get(d.ref))
+          ),
+          Promise.all((customerRemindersSnap?.docs ?? []).map((d) => transaction.get(d.ref))),
+        ]);
+
+        // 2. Restore stock (note: helper reads inventory refs then writes updates)
+        const hasStockParts = Array.isArray(rec.partsUsed) && rec.partsUsed.length > 0;
+        const shouldRestore = options?.restoreStock !== false && hasStockParts;
+        restoredStock = shouldRestore;
+        if (shouldRestore) {
+          const restored = await restoreInventoryItemsInTransaction(transaction, rec.partsUsed!, nowIso);
+          restoredPartsCount = restored.restoredItems.length;
+          skippedMissingItems = restored.skippedMissingItems;
+        }
+
+        // 3. Recompute customer's lastServiceDate & reminder cycle if customer still exists
+        if (customerRef && customerSnap?.exists()) {
+          const currentCustomer = { ...customerSnap.data(), id: customerSnap.id } as Customer;
+          const remainingServices = otherServiceSnaps
+            .filter((s) => s.exists())
+            .map((s) => ({ ...s.data(), id: s.id } as ServiceRecord));
+
+          const compareByDateDesc = (a: ServiceRecord, b: ServiceRecord) => {
+            const dateCmp = (b.serviceDate || '').localeCompare(a.serviceDate || '');
+            if (dateCmp !== 0) return dateCmp;
+            const createdCmp = (b.createdAt || '').localeCompare(a.createdAt || '');
+            if (createdCmp !== 0) return createdCmp;
+            return b.id.localeCompare(a.id);
+          };
+
+          const customerUpdate: Record<string, any> = { updatedAt: nowIso };
+          if (remainingServices.length > 0) {
+            const latestRemaining = [...remainingServices].sort(compareByDateDesc)[0];
+            customerUpdate.lastServiceDate = latestRemaining.serviceDate;
+          } else if ('lastServiceDate' in currentCustomer) {
+            customerUpdate.lastServiceDate = deleteField();
+          }
+
+          const linkedActiveReminders = reminderSnaps.filter(
+            (s) => s.exists() && s.data().serviceRecordId === trimmedId && shouldSupersedeReminder(s.data().status)
+          );
+          const recDateKey = rec.serviceDate?.split('T')[0];
+          const recNextKey = rec.nextReminderDate?.split('T')[0];
+          const custNextKey = currentCustomer.nextReminderDate?.split('T')[0];
+          const previousCycleDate =
+            currentCustomer.reminderServiceDate || (currentCustomer.nextReminderDate ? currentCustomer.lastServiceDate : undefined);
+          const prevCycleDateKey = previousCycleDate?.split('T')[0];
+          const ownsReminderCycle =
+            linkedActiveReminders.length > 0 ||
+            Boolean(recNextKey && custNextKey && recNextKey === custNextKey && recDateKey && prevCycleDateKey && recDateKey === prevCycleDateKey);
+
+          if (ownsReminderCycle) {
+            for (const remSnap of linkedActiveReminders) {
+              transaction.update(remSnap.ref, { status: 'superseded', updatedAt: nowIso });
+            }
+
+            const prevReminderVisit = remainingServices
+              .filter((s) => Boolean(s.nextReminderDate?.trim()))
+              .sort(compareByDateDesc)[0];
+
+            if (prevReminderVisit && prevReminderVisit.nextReminderDate) {
+              const prevNextDate = prevReminderVisit.nextReminderDate.trim();
+              customerUpdate.nextReminderDate = prevNextDate;
+              customerUpdate.reminderServiceDate = prevReminderVisit.serviceDate;
+              restoredReminderDate = prevNextDate;
+              reminderAction = 'rolled_back';
+
+              const candidateId = `rem_restore_${trimmedId}_${prevReminderVisit.id}`;
+              const restoreRemId =
+                candidateId.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(candidateId)
+                  ? candidateId
+                  : generateDocId('rem_rst');
+              const restoredReminder: Reminder = {
+                id: restoreRemId,
+                customerId: currentCustomer.id,
+                customerName: currentCustomer.fullName,
+                customerPhone: currentCustomer.primaryPhone,
+                customerLocality: currentCustomer.locality || 'Madurai',
+                serviceRecordId: prevReminderVisit.id,
+                serviceCategory: prevReminderVisit.serviceCategory,
+                lastServiceDate: prevReminderVisit.serviceDate,
+                reminderDate: prevNextDate,
+                status: determineReminderStatus(prevNextDate, Boolean(currentCustomer.remindersPaused)),
+                messageStatus: 'not_sent',
+                ownerId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
+              transaction.set(doc(db, 'reminders', restoreRemId), restoredReminder);
+            } else {
+              if ('nextReminderDate' in currentCustomer) customerUpdate.nextReminderDate = deleteField();
+              if ('reminderServiceDate' in currentCustomer) customerUpdate.reminderServiceDate = deleteField();
+              reminderAction =
+                'nextReminderDate' in currentCustomer || 'reminderServiceDate' in currentCustomer
+                  ? 'cleared'
+                  : linkedActiveReminders.length > 0
+                    ? 'superseded'
+                    : 'none';
+            }
+          }
+
+          transaction.update(customerRef, customerUpdate);
+        }
+
+        // 4. Delete the service record itself
+        transaction.delete(serviceRef);
+
+        return {
+          deletedServiceId: trimmedId,
+          restoredStock,
+          restoredPartsCount,
+          skippedMissingItems,
+          reminderAction,
+          ...(restoredReminderDate ? { restoredReminderDate } : {}),
+        };
+      })
+    );
+
+    const stockNote = result.restoredStock
+      ? `Restored ${result.restoredPartsCount} inventory SKU(s)${
+          result.skippedMissingItems.length ? `; skipped missing SKU(s): ${result.skippedMissingItems.join(', ')}` : ''
+        }.`
+      : 'Stock not restored.';
+    const reminderNote =
+      result.reminderAction === 'rolled_back' && result.restoredReminderDate
+        ? ` Reminder cycle rolled back to ${result.restoredReminderDate}.`
+        : result.reminderAction === 'cleared'
+          ? ' Reminder cycle cleared and linked reminder superseded.'
+          : result.reminderAction === 'superseded'
+            ? ' Linked reminder superseded.'
+            : '';
+
+    recordAuditEvent(
+      'SERVICE_RECORD_DELETED',
+      `Deleted service visit ${trimmedId}. ${stockNote}${reminderNote}`,
+      'ServiceRecord',
+      trimmedId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+
+    return result;
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('was not found') || err.message.includes('changed customer ownership'))) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.DELETE, `${path}/${trimmedId}`);
+  }
 }
 
 export async function updateServiceRecordPaymentStatus(
@@ -454,11 +697,26 @@ export async function rescheduleReminder(
   const nowIso = new Date().toISOString();
 
   try {
+    const [reminderSnap, customerSnap] = await Promise.all([
+      getDoc(doc(db, rPath, reminderId)),
+      getDoc(doc(db, cPath, customerId)),
+    ]);
+    if (!reminderSnap.exists()) {
+      throw new Error('Reminder no longer exists.');
+    }
+    const existingReminder = reminderSnap.data() as Reminder;
+    if (existingReminder.status === 'superseded') {
+      throw new Error('Superseded reminders cannot be rescheduled.');
+    }
+    const customerPaused = Boolean(customerSnap.data()?.remindersPaused);
+    const nextStatus = determineReminderStatus(newReminderDate, customerPaused);
+
     const batch = writeBatch(db);
     batch.update(doc(db, rPath, reminderId), {
       reminderDate: newReminderDate,
-      status: 'upcoming',
+      status: nextStatus,
       messageStatus: 'not_sent',
+      errorMessage: deleteField(),
       updatedAt: nowIso,
     });
 
@@ -467,15 +725,15 @@ export async function rescheduleReminder(
       updatedAt: nowIso,
     });
 
-    await batch.commit();
+    await awaitWrite(batch.commit());
 
-    await recordAuditEvent(
+    recordAuditEvent(
       'REMINDER_RESCHEDULED',
       `Rescheduled reminder to ${newReminderDate}. Reason: ${reason || 'Owner updated'}`,
       'Reminder',
       reminderId,
       ownerId
-    );
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `${rPath}/${reminderId}`);
   }
@@ -492,9 +750,26 @@ export async function togglePauseReminder(
   const nowIso = new Date().toISOString();
 
   try {
+    const reminderSnap = await getDoc(doc(db, rPath, reminderId));
+    if (!reminderSnap.exists()) {
+      throw new Error('Reminder no longer exists.');
+    }
+    const existingReminder = reminderSnap.data() as Reminder;
+    if (existingReminder.status === 'superseded') {
+      throw new Error('Superseded reminders cannot be paused or resumed.');
+    }
+    const nextStatus = pause
+      ? 'paused'
+      : determineReminderStatus(
+          existingReminder.reminderDate,
+          false,
+          existingReminder.messageStatus,
+          Boolean(existingReminder.manualContactDate)
+        );
+
     const batch = writeBatch(db);
     batch.update(doc(db, rPath, reminderId), {
-      status: pause ? 'paused' : 'upcoming',
+      status: nextStatus,
       updatedAt: nowIso,
     });
 
@@ -503,17 +778,75 @@ export async function togglePauseReminder(
       updatedAt: nowIso,
     });
 
-    await batch.commit();
+    await awaitWrite(batch.commit());
 
-    await recordAuditEvent(
+    recordAuditEvent(
       pause ? 'REMINDER_PAUSED' : 'REMINDER_RESUMED',
       `${pause ? 'Paused' : 'Resumed'} reminders for customer ${customerId}`,
       'Reminder',
       reminderId,
       ownerId
-    );
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `${rPath}/${reminderId}`);
+  }
+}
+
+/**
+ * Pauses or resumes a customer's reminders from the customer profile drawer,
+ * keeping both `customers/{id}.remindersPaused` and active reminder docs in sync.
+ */
+export async function setCustomerRemindersPaused(
+  customerId: string,
+  pause: boolean,
+  ownerId: string
+): Promise<void> {
+  const rPath = 'reminders';
+  const cPath = 'customers';
+  const nowIso = new Date().toISOString();
+
+  try {
+    const snapshot = await getDocs(query(collection(db, rPath), where('customerId', '==', customerId)));
+    const batch = writeBatch(db);
+    batch.update(doc(db, cPath, customerId), {
+      remindersPaused: pause,
+      updatedAt: nowIso,
+    });
+
+    for (const docSnap of snapshot.docs) {
+      const rem = docSnap.data() as Reminder;
+      if (
+        rem.status === 'superseded' ||
+        rem.status === 'sent' ||
+        rem.status === 'contacted_manually'
+      ) {
+        continue;
+      }
+      const nextStatus = pause
+        ? 'paused'
+        : determineReminderStatus(
+            rem.reminderDate,
+            false,
+            rem.messageStatus,
+            Boolean(rem.manualContactDate)
+          );
+      batch.update(docSnap.ref, {
+        status: nextStatus,
+        updatedAt: nowIso,
+      });
+    }
+
+    await awaitWrite(batch.commit());
+
+    recordAuditEvent(
+      pause ? 'REMINDER_PAUSED' : 'REMINDER_RESUMED',
+      `${pause ? 'Paused' : 'Resumed'} all active reminders for customer ${customerId}`,
+      'Customer',
+      customerId,
+      ownerId
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${cPath}/${customerId}`);
   }
 }
 
@@ -526,20 +859,30 @@ export async function markReminderContactedManually(
   const nowIso = new Date().toISOString();
 
   try {
-    await updateDoc(doc(db, path, reminderId), {
-      status: 'contacted_manually',
-      manualContactNotes: notes,
-      manualContactDate: nowIso,
-      updatedAt: nowIso,
-    });
+    const reminderSnap = await getDoc(doc(db, path, reminderId));
+    if (!reminderSnap.exists()) {
+      throw new Error('Reminder no longer exists.');
+    }
+    if ((reminderSnap.data() as Reminder).status === 'superseded') {
+      throw new Error('Superseded reminders cannot be marked contacted.');
+    }
 
-    await recordAuditEvent(
+    await awaitWrite(
+      updateDoc(doc(db, path, reminderId), {
+        status: 'contacted_manually',
+        manualContactNotes: notes,
+        manualContactDate: nowIso,
+        updatedAt: nowIso,
+      })
+    );
+
+    recordAuditEvent(
       'REMINDER_MANUAL_CONTACT',
       `Marked customer contacted via phone: ${notes}`,
       'Reminder',
       reminderId,
       ownerId
-    );
+    ).catch((e) => console.warn('Non-blocking audit log notice:', e));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `${path}/${reminderId}`);
   }
@@ -647,16 +990,12 @@ export async function saveSettings(
   const nowIso = new Date().toISOString();
 
   try {
-    await setDoc(
-      doc(db, path, docId),
-      {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        ownerId,
-        updatedAt: nowIso,
-      },
-      { merge: true }
-    );
+    await runTransaction(db, async (transaction) => {
+      const ref = doc(db, path, docId);
+      const existing = await transaction.get(ref);
+      const { lastScheduledRun: _lastScheduledRun, ...updates } = settings;
+      transaction.set(ref, { ...(existing.exists() ? {} : DEFAULT_SETTINGS), ...updates, ownerId, updatedAt: nowIso }, { merge: true });
+    });
 
     await recordAuditEvent(
       'SETTINGS_UPDATED',
@@ -1076,6 +1415,54 @@ function buildInventoryQuantityUpdate(
   if ((invData as any).notes === null) invUpdate.notes = deleteField();
   if ((invData as any).isSampleData === null) invUpdate.isSampleData = deleteField();
   return invUpdate;
+}
+
+export async function importScannedInventory(items: ScannedItemSuggestion[], ownerId: string, importId: string): Promise<void> {
+  if (items.length < 1 || items.length > 100) throw new Error('Select 1 to 100 items to import.');
+  const increases = new Map<string, number>();
+  const newItems: InventoryItem[] = [];
+  const now = new Date().toISOString();
+  for (const item of items) {
+    if (!Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 100000) {
+      throw new Error('Every imported item needs a whole quantity between 1 and 100,000.');
+    }
+    if (item.action === 'increment_existing') {
+      if (!item.matchedItemId) throw new Error(`Select an existing stock item for ${item.name}.`);
+      increases.set(item.matchedItemId, (increases.get(item.matchedItemId) || 0) + item.quantity);
+      continue;
+    }
+    const { unitCost, sellingPrice } = item;
+    if (unitCost === undefined || sellingPrice === undefined ||
+        ![unitCost, sellingPrice].every((price) => Number.isFinite(price) && price >= 0 && price <= 1000000)) {
+      throw new Error(`Enter a valid unit cost and selling price for ${item.name}.`);
+    }
+    const name = item.name.trim();
+    if (!name || name.length > 120) throw new Error('Every new stock item needs a name of 1 to 120 characters.');
+    const id = `${importId}_${newItems.length + 1}`;
+    newItems.push({ id, name, category: item.category, quantity: item.quantity, lowStockThreshold: 5,
+      unitCost, sellingPrice, ...(item.notes ? { notes: item.notes.trim() } : {}), ownerId, createdAt: now, updatedAt: now });
+  }
+
+  const importRef = doc(db, 'inventoryImports', importId);
+  await runTransaction(db, async (transaction) => {
+    if ((await transaction.get(importRef)).exists()) return;
+    const stock = await Promise.all([...increases].map(async ([itemId, quantity]) => ({
+      snapshot: await transaction.get(doc(db, 'inventory', itemId)), quantity,
+    })));
+    for (const { snapshot, quantity } of stock) {
+      if (!snapshot.exists()) throw new Error('A matched spare part no longer exists in stock.');
+      const item = snapshot.data() as InventoryItem;
+      if (!Number.isFinite(item.quantity) || item.quantity + quantity > 100000) {
+        throw new Error(`The resulting stock quantity for ${item.name} is unavailable or exceeds 100,000.`);
+      }
+      transaction.update(snapshot.ref, buildInventoryQuantityUpdate(item, item.quantity + quantity, now));
+    }
+    for (const item of newItems) transaction.set(doc(db, 'inventory', item.id), item);
+    const auditRef = doc(db, 'auditEvents', `inventory_${importId}`);
+    transaction.set(auditRef, { id: auditRef.id, action: 'INVENTORY_SCAN_IMPORTED', details: `Imported ${items.length} stock rows.`,
+      entityType: 'InventoryItem', entityId: importId, ownerId, timestamp: now });
+    transaction.set(importRef, { createdAt: now });
+  });
 }
 
 async function restoreInventoryItemsInTransaction(

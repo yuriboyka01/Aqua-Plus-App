@@ -235,11 +235,25 @@ test('all service charge fields must be numeric, non-negative, and within the ca
   await assertSucceeds(updateDoc(serviceRef, { serviceCharge: 125 }));
 });
 
-test('owners cannot hard-delete real customers, service records, or reminders', async () => {
+test('owners cannot hard-delete real customers or reminders', async () => {
   const db = ownerDb();
   await assertFails(deleteDoc(doc(db, 'customers', 'c-real')));
-  await assertFails(deleteDoc(doc(db, 'serviceRecords', 's-real')));
   await assertFails(deleteDoc(doc(db, 'reminders', 'r-real')));
+});
+
+test('authorized owners can delete both real and sample service records while unauthorized users cannot', async () => {
+  const db = ownerDb();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const attackerDb = testEnv.authenticatedContext('attacker', {
+    email: 'attacker@example.com',
+    email_verified: true,
+  }).firestore();
+
+  await assertFails(deleteDoc(doc(unauthDb, 'serviceRecords', 's-real')));
+  await assertFails(deleteDoc(doc(attackerDb, 'serviceRecords', 's-real')));
+  await assertFails(deleteDoc(doc(unverifiedOwnerDb(), 'serviceRecords', 's-real')));
+  await assertSucceeds(deleteDoc(doc(db, 'serviceRecords', 's-real')));
+  await assertSucceeds(deleteDoc(doc(db, 'serviceRecords', 's-sample')));
 });
 
 test('owners cannot promote real records to sample data to bypass delete protection', async () => {
@@ -248,15 +262,30 @@ test('owners cannot promote real records to sample data to bypass delete protect
   await assertFails(updateDoc(doc(db, 'serviceRecords', 's-real'), { isSampleData: true }));
   await assertFails(updateDoc(doc(db, 'reminders', 'r-real'), { isSampleData: true }));
   await assertFails(deleteDoc(doc(db, 'customers', 'c-real')));
-  await assertFails(deleteDoc(doc(db, 'serviceRecords', 's-real')));
   await assertFails(deleteDoc(doc(db, 'reminders', 'r-real')));
 });
 
 test('owners can delete explicitly marked sample records', async () => {
   const db = ownerDb();
   await assertSucceeds(deleteDoc(doc(db, 'customers', 'c-sample')));
-  await assertSucceeds(deleteDoc(doc(db, 'serviceRecords', 's-sample')));
   await assertSucceeds(deleteDoc(doc(db, 'reminders', 'r-sample')));
+});
+
+test('audit events are append-only and cannot be updated or deleted', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'auditEvents', 'audit-real'), {
+      id: 'audit-real',
+      action: 'SERVICE_RECORDED',
+      details: 'Recorded service visit',
+      entityType: 'ServiceRecord',
+      entityId: 's-real',
+      ownerId: OWNER_ID,
+      timestamp: '2026-10-19T00:00:00.000Z',
+    });
+  });
+  const db = ownerDb();
+  await assertFails(updateDoc(doc(db, 'auditEvents', 'audit-real'), { details: 'tampered' }));
+  await assertFails(deleteDoc(doc(db, 'auditEvents', 'audit-real')));
 });
 
 test('message-attempt history is append-only', async () => {

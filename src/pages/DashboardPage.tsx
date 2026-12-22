@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
 import { type Customer, type ServiceRecord, type Reminder, type MessageAttempt, type InventoryItem, getStockStatus } from '../types';
-import { calculateNextReminderDate, formatDisplayDateTime, getDaysUntilDate, getTodayKolkata } from '../utils/dateUtils';
+import { calculateNextReminderDate, formatDisplayDateTime, getDaysUntilDate, getTodayKolkata, normalizeDateKey } from '../utils/dateUtils';
+import { buildLatestWhatsAppAttemptsMap, classifyReminderForQueue } from '../utils/businessLogic';
 import { displayName } from '../utils/displayName';
 import type { ActiveTab } from '../components/Sidebar';
 import { Count, EmptyState, PageHeading } from '../components/OperationsUI';
@@ -55,29 +56,52 @@ export function DashboardPage({
   const [workView, setWorkView] = useState<(typeof workViews)[number] | null>(null);
   const today = getTodayKolkata();
   const customerMap = new Map(customers.map(customer => [customer.id, customer]));
-  const activeReminders = reminders.filter(
-    reminder => !['superseded', 'sent', 'contacted_manually', 'paused'].includes(reminder.status)
-  );
-  const due = activeReminders.filter(reminder => reminder.reminderDate === today);
-  const overdue = activeReminders
-    .filter(reminder => reminder.reminderDate < today)
-    .sort((a, b) => a.reminderDate.localeCompare(b.reminderDate));
-  const upcomingAll = activeReminders
-    .filter(reminder => reminder.reminderDate > today)
-    .sort((a, b) => a.reminderDate.localeCompare(b.reminderDate));
-  const upcoming = upcomingAll.filter(reminder => getDaysUntilDate(reminder.reminderDate) <= 14);
+  const latestAttempts = buildLatestWhatsAppAttemptsMap(messageAttempts);
+  const due: Reminder[] = [];
+  const overdue: Reminder[] = [];
+  const upcomingAll: Reminder[] = [];
+  for (const reminder of reminders) {
+    const classification = classifyReminderForQueue(
+      reminder,
+      customerMap.get(reminder.customerId),
+      today,
+      latestAttempts.get(reminder.id)
+    );
+    if (classification.bucket === 'due_today') due.push(reminder);
+    else if (classification.bucket === 'overdue') overdue.push(reminder);
+    else if (classification.bucket === 'upcoming') upcomingAll.push(reminder);
+  }
+  const sortByDate = (a: Reminder, b: Reminder) =>
+    (normalizeDateKey(a.reminderDate) || a.reminderDate).localeCompare(
+      normalizeDateKey(b.reminderDate) || b.reminderDate
+    );
+  overdue.sort(sortByDate);
+  upcomingAll.sort(sortByDate);
   const nextUpcoming = upcomingAll[0];
 
   const completed = serviceRecords.filter(record => record.serviceDate === today);
   const doneCount = completed.length;
   const workload = due.length + overdue.length + doneCount;
   const hasDueOrOverdue = due.length + overdue.length > 0;
+  const hasTodayActivity = hasDueOrOverdue || completed.length > 0;
 
   const monthRecords = serviceRecords.filter(record => record.serviceDate.startsWith(today.slice(0, 7)));
   const stockAlerts = inventory
     .filter(item => getStockStatus(item) !== 'in_stock')
     .sort((a, b) => a.quantity - b.quantity);
-  const currentView = workView ?? (overdue.length ? 'Overdue' : 'Due today');
+  const currentView =
+    workView ??
+    (overdue.length ? 'Overdue' : due.length ? 'Due today' : completed.length ? 'Completed' : 'Due today');
+  const queueTarget: 'overdue' | 'due_today' | 'upcoming' =
+    currentView === 'Overdue' && overdue.length > 0
+      ? 'overdue'
+      : due.length > 0
+        ? 'due_today'
+        : overdue.length > 0
+          ? 'overdue'
+          : upcomingAll.length > 0
+            ? 'upcoming'
+            : 'due_today';
   const work = currentView === 'Overdue' ? overdue : due;
   const recent = [...serviceRecords]
     .sort((a, b) => b.serviceDate.localeCompare(a.serviceDate) || (b.createdAt || '').localeCompare(a.createdAt || ''))
@@ -104,7 +128,7 @@ export function DashboardPage({
         }
       />
 
-      {hasDueOrOverdue && (
+      {hasTodayActivity && (
         <div className="today-status" aria-label="Operational overview">
           <div className="today-status-counts">
             <button
@@ -156,7 +180,7 @@ export function DashboardPage({
         <button type="button" onClick={() => onOpenQueue('upcoming')}>
           <span>Upcoming</span>
           <span className="register-actions-trail">
-            <span>{upcoming.length}</span>
+            <span>{upcomingAll.length}</span>
             <span aria-hidden="true">›</span>
           </span>
         </button>
@@ -187,13 +211,13 @@ export function DashboardPage({
               <button
                 type="button"
                 className="action action-subtle"
-                onClick={() => onOpenQueue(currentView === 'Overdue' ? 'overdue' : 'due_today')}
+                onClick={() => onOpenQueue(queueTarget)}
               >
                 Queue →
               </button>
             </div>
 
-            {!hasDueOrOverdue ? (
+            {!hasTodayActivity ? (
               <div>
                 <p className="today-nothing">Nothing due today.</p>
                 {(nextUpcoming || lastLogged) && (
@@ -229,7 +253,7 @@ export function DashboardPage({
                           </div>
                           <div className="register-row-aside">
                             <span className="register-row-date">
-                              {formatRegisterDate(nextUpcoming.reminderDate)}
+                              {formatRegisterDate(nextUpcoming.reminderDate, true)}
                             </span>
                           </div>
                         </li>
