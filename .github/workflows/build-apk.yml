@@ -9,6 +9,11 @@ on:
       - 'public/**'
       - 'android/**'
       - 'package.json'
+      - 'package-lock.json'
+      - 'firestore.rules'
+      - 'firebase.emulator.json'
+      - 'tests/**'
+      - 'scripts/check-test-credentials.mjs'
       - 'capacitor.config.ts'
       - 'tsconfig.json'
       - 'vite.config.ts'
@@ -16,22 +21,30 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Custom Release Tag (leave empty to use package.json version, e.g. v0.0.7)'
+        description: 'Custom Release Tag (leave empty to use package.json version, e.g. v0.0.13)'
         required: false
         type: string
         default: ''
       create_release:
-        description: 'Publish a GitHub Release with the APK'
+        description: 'Publish a GitHub Release with the APK and OTA bundle'
         required: true
         type: boolean
         default: true
+      publish_mode:
+        description: 'Release payload (apk_and_ota for full release, ota_only for fast JS-only OTA update)'
+        required: true
+        type: choice
+        options:
+          - apk_and_ota
+          - ota_only
+        default: apk_and_ota
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android:
-    name: Build Android APK
+    name: Build Android APK & OTA Bundle
     runs-on: ubuntu-latest
 
     steps:
@@ -54,24 +67,92 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Install Node Dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Check test sources for literal passwords
+        run: node scripts/check-test-credentials.mjs
 
       - name: Run Invariant Regressions Suite
         run: npm test
 
+      - name: Run Firestore Emulator Regressions
+        run: npm run test:rules
+
+      - name: Type check
+        run: npm run lint
+
       - name: Build Web Production Bundle
-        run: npm run build
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.create_release == true }}
+        run: |
+          if [ "$PUBLISH_RELEASE" = "true" ]; then
+            node --import tsx --input-type=module -e 'import { trustedApiOrigin } from "./src/utils/apiUtils.ts"; if (!trustedApiOrigin(process.env.VITE_API_BASE_URL)) { console.error("A trusted HTTPS backend origin is required to publish an APK."); process.exit(1); }'
+          fi
+          npm run build
+
+      - name: Smoke test signed-out mobile web bundle
+        run: node tests/mobile-smoke.mjs
+
+      - name: Determine Release Tag & Native Baseline
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          PUBLISH_MODE: ${{ inputs.publish_mode || 'apk_and_ota' }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ -n "$INPUT_TAG" ]; then
+            CLEAN_VER="${INPUT_TAG#v}"
+            if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+              echo '::error::Release tag must be a supported semantic version.'
+              exit 1
+            fi
+            TAG_NAME="v$CLEAN_VER"
+          else
+            TAG_NAME="v$VERSION"
+          fi
+          MIN_NATIVE=$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' android/app/build.gradle | head -n 1)
+          echo "BASE_RELEASE_TAG=$TAG_NAME" >> "$GITHUB_ENV"
+          echo "MIN_NATIVE_VERSION=$MIN_NATIVE" >> "$GITHUB_ENV"
+          echo "PUBLISH_MODE=$PUBLISH_MODE" >> "$GITHUB_ENV"
+
+      - name: Package OTA Web Bundle (dist.zip)
+        run: |
+          if [ ! -f dist/index.html ]; then
+            echo '::error::dist/index.html is missing after Vite build.'
+            exit 1
+          fi
+          (cd dist && zip -qr ../dist.zip .)
+          sha256sum dist.zip | awk '{print $1}' > dist.zip.sha256
+          OTA_SHA256=$(cat dist.zip.sha256)
+          echo "OTA_SHA256=$OTA_SHA256" >> "$GITHUB_ENV"
+          printf '%s\n' "$MIN_NATIVE_VERSION" > ota-min-native.txt
+          printf '%s\n' "$BASE_RELEASE_TAG" > ota-tag.txt
+          echo "Packaged dist.zip ($(wc -c < dist.zip) bytes, sha256=$OTA_SHA256, minNative=$MIN_NATIVE_VERSION)"
+
+      - name: Upload OTA Bundle as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ota-bundle-${{ env.BASE_RELEASE_TAG }}
+          path: |
+            dist.zip
+            dist.zip.sha256
+            ota-min-native.txt
+            ota-tag.txt
+          retention-days: 90
 
       - name: Sync Capacitor Android Assets
+        if: env.PUBLISH_MODE != 'ota_only'
         run: npx cap sync android
 
       - name: Configure Release Signing Keystore
+        if: env.PUBLISH_MODE != 'ota_only'
         id: signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.create_release == true }}
         run: |
           if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > android/app/aquaplus-release.keystore
@@ -79,11 +160,16 @@ jobs:
               "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
             echo "signed_release=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not configured. Falling back to debug APK; updates over previous installs will fail due to ephemeral debug keys."
+            if [ "$PUBLISH_RELEASE" = "true" ]; then
+              echo '::error::Production signing configuration is required to publish an APK.'
+              exit 1
+            fi
+            echo '::notice::Building a debug-only artifact.'
             echo "signed_release=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build Android APK with Gradle
+        if: env.PUBLISH_MODE != 'ota_only'
         working-directory: android
         run: |
           chmod +x gradlew
@@ -98,36 +184,98 @@ jobs:
         run: rm -f android/app/aquaplus-release.keystore android/key.properties
 
       - name: Stage APK Artifact with Version
+        if: env.PUBLISH_MODE != 'ota_only'
+        env:
+          EXPECTED_SIGNER: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          INPUT_TAG="${{ github.event.inputs.release_tag }}"
-          if [ -n "$INPUT_TAG" ]; then
-            CLEAN_VER="${INPUT_TAG#v}"
-            TAG_NAME="v$CLEAN_VER"
-            APP_VERSION="$CLEAN_VER"
-          else
-            TAG_NAME="v$VERSION"
-            APP_VERSION="$VERSION"
-          fi
-          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
-          echo "RELEASE_TAG=$TAG_NAME" >> $GITHUB_ENV
+          TAG_NAME="$BASE_RELEASE_TAG"
           if [ "${{ steps.signing.outputs.signed_release }}" = "true" ]; then
             APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+            APK_SIGNER=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+            if [ -z "$APK_SIGNER" ]; then
+              echo '::error::Android apksigner is unavailable.'
+              exit 1
+            fi
+            certificates=$("$APK_SIGNER" verify --print-certs "$APK_SRC")
+            actual=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certificates" | tr 'A-F' 'a-f')
+            expected=$(printf '%s' "$EXPECTED_SIGNER" | tr -d ':' | tr 'A-F' 'a-f')
+            if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$actual" != "$expected" ]]; then
+              echo '::error::Release APK signer does not match the configured production certificate.'
+              exit 1
+            fi
           else
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+            TAG_NAME="${TAG_NAME}-debug"
           fi
+          echo "RELEASE_TAG=$TAG_NAME" >> "$GITHUB_ENV"
           cp "$APK_SRC" "AquaPlus-Service-${TAG_NAME}.apk"
           echo "Generated APK: AquaPlus-Service-${TAG_NAME}.apk (from $APK_SRC)"
 
       - name: Upload APK as Workflow Artifact
+        if: env.PUBLISH_MODE != 'ota_only'
         uses: actions/upload-artifact@v4
         with:
           name: AquaPlus-Service-${{ env.RELEASE_TAG }}
           path: AquaPlus-Service-*.apk
           retention-days: 90
 
+  publish-android:
+    if: github.event_name == 'push' || inputs.create_release == true
+    needs: build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download OTA Bundle Artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ota-bundle-*
+          merge-multiple: true
+
+      - name: Download APK Artifact
+        if: inputs.publish_mode != 'ota_only'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: AquaPlus-Service-*
+          merge-multiple: true
+
+      - name: Identify Release Payload & Metadata
+        env:
+          PUBLISH_MODE: ${{ inputs.publish_mode || 'apk_and_ota' }}
+        run: |
+          if [ ! -f dist.zip ] || [ ! -f dist.zip.sha256 ] || [ ! -f ota-tag.txt ]; then
+            echo '::error::Missing OTA bundle artifacts (dist.zip / dist.zip.sha256 / ota-tag.txt).'
+            exit 1
+          fi
+          OTA_SHA256=$(tr -d '[:space:]' < dist.zip.sha256)
+          MIN_NATIVE=$(tr -d '[:space:]' < ota-min-native.txt)
+          OTA_TAG=$(tr -d '[:space:]' < ota-tag.txt)
+          echo "OTA_SHA256=$OTA_SHA256" >> "$GITHUB_ENV"
+          echo "MIN_NATIVE_VERSION=$MIN_NATIVE" >> "$GITHUB_ENV"
+
+          if [ "$PUBLISH_MODE" != "ota_only" ]; then
+            shopt -s nullglob
+            artifacts=(AquaPlus-Service-*.apk)
+            if [ "${#artifacts[@]}" -ne 1 ] || [[ "${artifacts[0]}" == *-debug.apk ]]; then
+              echo '::error::Expected exactly one release APK.'
+              exit 1
+            fi
+            tag="${artifacts[0]#AquaPlus-Service-}"
+            echo "RELEASE_TAG=${tag%.apk}" >> "$GITHUB_ENV"
+            echo "RELEASE_SUMMARY=This release includes a live OTA web bundle (\`dist.zip\`) and signed Android APK." >> "$GITHUB_ENV"
+            {
+              echo "RELEASE_FILES<<EOF"
+              echo "${artifacts[0]}"
+              echo "dist.zip"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_TAG=$OTA_TAG" >> "$GITHUB_ENV"
+            echo "RELEASE_SUMMARY=This release is an OTA-only web bundle (\`dist.zip\`) update." >> "$GITHUB_ENV"
+            echo "RELEASE_FILES=dist.zip" >> "$GITHUB_ENV"
+          fi
+
       - name: Publish GitHub Release
-        if: github.event_name == 'push' || github.event.inputs.create_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -135,15 +283,21 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
-          files: AquaPlus-Service-*.apk
+          files: ${{ env.RELEASE_FILES }}
           body: |
-            ### AquaPlus Service Android App Release (${{ env.RELEASE_TAG }})
-            
-            This APK was built automatically from the web application stack via GitHub Actions.
-            
-            #### Direct Download & Installation:
-            1. Download the attached **`AquaPlus-Service-${{ env.RELEASE_TAG }}.apk`** directly on your Android phone.
+            ### AquaPlus Service Release (${{ env.RELEASE_TAG }})
+
+            ${{ env.RELEASE_SUMMARY }}
+
+            #### Live OTA Updates (Automatic):
+            - Existing Android installs automatically download and SHA-256 verify `dist.zip` in the background (compatible with native APK `>= v${{ env.MIN_NATIVE_VERSION }}`).
+
+            #### Direct APK Installation:
+            1. Download **`AquaPlus-Service-${{ env.RELEASE_TAG }}.apk`** directly on your Android phone (for fresh installs or native updates).
             2. Tap the file to install (allow "Install unknown apps" in Settings if prompted).
             3. Open **AquaPlus Service** and sign in with your authorized owner account.
+
+            <!-- ota-sha256:${{ env.OTA_SHA256 }} -->
+            <!-- ota-min-native:${{ env.MIN_NATIVE_VERSION }} -->
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
