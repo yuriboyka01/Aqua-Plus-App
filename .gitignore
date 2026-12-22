@@ -16,9 +16,6 @@ android/local.properties
 android/.idea/
 android/*.iml
 
-# Capacitor & Capgo
-.capgo/
-
 # Documents & temporary assets
 *.pdf
 

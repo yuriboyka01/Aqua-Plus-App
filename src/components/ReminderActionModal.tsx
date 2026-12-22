@@ -1,5 +1,5 @@
 import { useDialog } from './useDialog';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Reminder } from '../types';
 import { formatDisplayDate } from '../utils/dateUtils';
@@ -9,6 +9,7 @@ interface ReminderActionModalProps {
   isOpen: boolean;
   onClose: () => void;
   reminder: Reminder | null;
+  customerPaused?: boolean;
   onReschedule: (reminderId: string, customerId: string, newDate: string, reason: string) => Promise<void>;
   onPauseToggle: (reminderId: string, customerId: string, isPaused: boolean) => Promise<void>;
   onMarkManualContact: (reminderId: string, notes: string) => Promise<void>;
@@ -19,6 +20,7 @@ export const ReminderActionModal: React.FC<ReminderActionModalProps> = ({
   isOpen,
   onClose,
   reminder,
+  customerPaused = false,
   onReschedule,
   onPauseToggle,
   onMarkManualContact,
@@ -31,6 +33,11 @@ export const ReminderActionModal: React.FC<ReminderActionModalProps> = ({
   const [callNotes, setCallNotes] = useState('Customer answered call; requested service visit next week.');
   const [actionError, setActionError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setNewDate(reminder?.reminderDate ? reminder.reminderDate.split('T')[0] : '');
+    setActionError('');
+  }, [reminder?.id, reminder?.reminderDate]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialog(dialogRef, isOpen && !!reminder);
@@ -68,7 +75,25 @@ export const ReminderActionModal: React.FC<ReminderActionModalProps> = ({
     }
   };
 
-  const isPaused = reminder.status === 'paused';
+  const isPaused = reminder.status === 'paused' || Boolean(customerPaused);
+
+  const handlePauseToggle = async () => {
+    setActionError('');
+    setSubmitting(true);
+    try {
+      await onPauseToggle(reminder.id, reminder.customerId, !isPaused);
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setActionError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not update reminder pause status. Try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
   const name = displayName(reminder.customerName);
 
   return (
@@ -164,12 +189,10 @@ export const ReminderActionModal: React.FC<ReminderActionModalProps> = ({
             <div className="register-row-text-actions" style={{ marginLeft: 0 }}>
               <button
                 type="button"
-                onClick={async () => {
-                  await onPauseToggle(reminder.id, reminder.customerId, !isPaused);
-                  onClose();
-                }}
+                disabled={submitting}
+                onClick={handlePauseToggle}
               >
-                {isPaused ? 'Resume reminders' : 'Pause reminders'}
+                {submitting ? 'Updating...' : isPaused ? 'Resume reminders' : 'Pause reminders'}
               </button>
               <button
                 type="button"

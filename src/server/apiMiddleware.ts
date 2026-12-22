@@ -9,8 +9,7 @@ import { BUSINESS_OWNER_ID } from '../lib/constants.ts';
 import { getAdminDb } from './firebaseAdmin.ts';
 import { parseMetaPayload, processMetaWebhook, verifyMetaChallenge, verifyMetaSignature } from './metaWebhook.ts';
 import { normalizePhoneNumber } from '../utils/businessLogic.ts';
-import { generateIdempotencyKey } from '../utils/businessLogic.ts';
-import { getTodayKolkata } from '../utils/dateUtils.ts';
+import { readEligibleReminder } from './reminderDispatch.ts';
 import { isAllowedOrigin } from '../utils/apiUtils.ts';
 import { getGeminiVisionStatus, scanInventoryWithGeminiVision } from './geminiVisionAdapter.ts';
 
@@ -39,12 +38,12 @@ async function authenticateOwner(req: IncomingMessage): Promise<AuthenticatedOwn
     const user = await getAdminAuth().verifyIdToken(token, true);
     const email = user.email?.toLowerCase();
     if (!user.uid || !email || user.email_verified !== true || !OWNER_EMAILS.has(email)) {
-      console.warn(JSON.stringify({ severity: 'WARNING', message: 'User not on owner allowlist', email, allowed: Array.from(OWNER_EMAILS) }));
+      console.warn(JSON.stringify({ severity: 'WARNING', message: 'Owner authorization rejected' }));
       return null;
     }
     return { uid: user.uid, email };
-  } catch (err: unknown) {
-    console.error(JSON.stringify({ severity: 'ERROR', message: 'Failed to verify Firebase ID token', error: err instanceof Error ? err.message : String(err) }));
+  } catch {
+    console.warn(JSON.stringify({ severity: 'WARNING', message: 'Firebase ID token verification failed' }));
     return null;
   }
 }
@@ -264,36 +263,25 @@ export function createApiMiddleware(): Connect.NextHandleFunction {
           sendJson(res, 400, { error: 'Valid customer and reminder identifiers are required.' }); return;
         }
         const adminDb = getAdminDb();
-        const [customerSnap, reminderSnap] = await Promise.all([
-          adminDb.collection('customers').doc(customerId).get(),
-          adminDb.collection('reminders').doc(reminderId).get(),
-        ]);
-        if (!customerSnap.exists || !reminderSnap.exists) { sendJson(res, 404, { error: 'Customer or reminder was not found.' }); return; }
-        const customer: any = { id: customerSnap.id, ...customerSnap.data() };
-        const reminder: any = { id: reminderSnap.id, ...reminderSnap.data() };
-        if (customer.status !== 'active' || customer.isSampleData || reminder.isSampleData || customer.whatsappConsent !== true || customer.remindersPaused || reminder.status === 'paused') {
-          sendJson(res, 403, { error: 'Customer is not eligible for WhatsApp messaging.' }); return;
-        }
-        if (!customer.lastServiceDate || !customer.nextReminderDate || reminder.lastServiceDate !== customer.lastServiceDate || reminder.reminderDate !== customer.nextReminderDate || reminder.reminderDate > getTodayKolkata() || reminder.status === 'superseded' || reminder.status === 'sent' || reminder.messageStatus === 'sent') {
-          sendJson(res, 409, { error: 'Reminder is not the current eligible service cycle.' }); return;
-        }
-        if (reminder.serviceRecordId) {
-          const service = await adminDb.collection('serviceRecords').doc(reminder.serviceRecordId).get();
-          if (!service.exists || service.data()?.customerId !== customerId || service.data()?.serviceDate !== customer.lastServiceDate) {
-            sendJson(res, 409, { error: 'Reminder service history does not match the current cycle.' }); return;
-          }
-        }
-        const idempotencyKey = generateIdempotencyKey(customerId, reminder.serviceRecordId || reminderId, reminder.reminderDate);
         const reservations = adminDb.collection('messageReservations');
-        const reservationRef = reservations.doc(`reservation_${createHash('sha256').update(`${BUSINESS_OWNER_ID}:${idempotencyKey}`).digest('hex')}`);
-        const claimed = await adminDb.runTransaction(async (tx: any) => {
-          const existing = await tx.get(reservations.where('idempotencyKey', '==', idempotencyKey));
-          if (!existing.empty) return false;
-          tx.create(reservationRef, { ownerId: BUSINESS_OWNER_ID, idempotencyKey, status: 'processing', attemptCount: 1, startedAt: new Date().toISOString() });
-          return true;
+        const claim = await adminDb.runTransaction(async (tx) => {
+          const eligible = await readEligibleReminder(adminDb, customerId, reminderId, (ref) => tx.get(ref));
+          if (!eligible) return null;
+          const existing = await tx.get(reservations.where('idempotencyKey', '==', eligible.key));
+          if (existing.docs.some((snapshot) => snapshot.data().status !== 'cancelled')) return null;
+          const reservationRef = existing.docs[0]?.ref ?? reservations.doc(`reservation_${createHash('sha256').update(`${BUSINESS_OWNER_ID}:${eligible.key}`).digest('hex')}`);
+          tx.set(reservationRef, { ownerId: BUSINESS_OWNER_ID, idempotencyKey: eligible.key, status: 'processing', attemptCount: 1, startedAt: new Date().toISOString() });
+          return { reservationRef, idempotencyKey: eligible.key };
         });
-        if (!claimed) { sendJson(res, 409, { error: 'This reminder already has a dispatch reservation.' }); return; }
-        const result = await sendWhatsAppTemplateMessage({ recipientPhone: customer.primaryPhone, customerName: customer.fullName, lastServiceDate: reminder.lastServiceDate, businessPhone: process.env.BUSINESS_PHONE || '+91 70103 29920', languageCode });
+        if (!claim) { sendJson(res, 409, { error: 'This reminder is no longer eligible or already has a dispatch reservation.' }); return; }
+        const { reservationRef, idempotencyKey } = claim;
+        const eligible = await readEligibleReminder(adminDb, customerId, reminderId);
+        if (eligible?.key !== idempotencyKey) {
+          await reservationRef.update({ status: 'cancelled', finishedAt: new Date().toISOString() });
+          sendJson(res, 409, { error: 'Reminder eligibility changed before submission.' }); return;
+        }
+        const { customer, reminder, reminderRef } = eligible;
+        const result = await sendWhatsAppTemplateMessage({ recipientPhone: customer.primaryPhone, customerName: customer.fullName, lastServiceDate: reminder.lastServiceDate!, businessPhone: process.env.BUSINESS_PHONE || '+91 70103 29920', languageCode });
         const attemptedAt = new Date().toISOString();
         const attemptId = `attempt_${createHash('sha256').update(`${BUSINESS_OWNER_ID}:${idempotencyKey}:${attemptedAt}`).digest('hex')}`;
         const attemptRef = adminDb.collection('messageAttempts').doc(attemptId);
@@ -301,7 +289,7 @@ export function createApiMiddleware(): Connect.NextHandleFunction {
           const batch = adminDb.batch();
           batch.update(reservationRef, { status: result.success ? 'sent' : result.status === 'unknown' ? 'processing' : 'failed', providerMessageId: result.providerMessageId || null, finishedAt: attemptedAt });
           batch.create(attemptRef, { id: attemptId, customerId, customerName: customer.fullName, customerPhone: customer.primaryPhone, reminderId, serviceRecordId: reminder.serviceRecordId || null, idempotencyKey, provider: 'whatsapp_cloud_api', templateName: process.env.WHATSAPP_TEMPLATE_NAME || 'service_maintenance_reminder', language: languageCode, status: result.success ? 'success' : result.status === 'unknown' ? 'unknown' : 'failed', providerMessageId: result.providerMessageId || null, errorDetails: result.error || null, attemptedAt, ownerId: BUSINESS_OWNER_ID });
-          batch.update(reminderSnap.ref, { status: result.success ? 'sent' : 'failed', messageStatus: result.success ? 'sent' : 'failed', lastAttemptDate: attemptedAt, errorMessage: result.error || null, updatedAt: attemptedAt });
+          batch.update(reminderRef, { status: result.success ? 'sent' : 'failed', messageStatus: result.success ? 'sent' : 'failed', lastAttemptDate: attemptedAt, errorMessage: result.error || null, updatedAt: attemptedAt });
           await batch.commit();
         } catch {
           console.error(JSON.stringify({ severity: 'ERROR', message: 'Manual WhatsApp result persistence failed; reservation retained for reconciliation.', reminderId }));
@@ -342,7 +330,7 @@ export function createApiMiddleware(): Connect.NextHandleFunction {
           sendJson(res, 503, { error: result.rawSummary || 'Gemini Vision AI is not configured on the server.' });
           return;
         }
-        if (result.error && /quota|429|resource_exhausted|rate limit/i.test(result.error)) {
+        if (result.error === 'GEMINI_QUOTA') {
           sendJson(res, 429, { error: 'AI scan quota temporarily exhausted. Please wait a moment or enter items manually.' });
           return;
         }

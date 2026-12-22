@@ -3,8 +3,11 @@ import { formatDisplayDate } from './dateUtils';
 
 function escapeCsvCell(value: any): string {
   if (value === null || value === undefined) return '';
-  const str = String(value);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+  let str = String(value);
+  if (typeof value === 'string' && (/^\s*[=+\-@＝＋－＠]/u.test(str) || /^[\t\r\n]/u.test(str))) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/u.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;

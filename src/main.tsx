@@ -3,11 +3,6 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import './operations.css';
-import { Capacitor } from '@capacitor/core';
-
-if (Capacitor.isNativePlatform()) {
-  import('@capgo/capacitor-updater').then(({ CapacitorUpdater }) => CapacitorUpdater.notifyAppReady()).catch(console.error);
-}
 
 class ProductionErrorBoundary extends React.Component<
   { children: React.ReactNode },

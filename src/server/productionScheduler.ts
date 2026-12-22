@@ -7,6 +7,7 @@ import { executeScheduledDailyBatch } from './schedulerAdapter.ts';
 import type { DispatchResultHandler } from './schedulerAdapter.ts';
 import { getWhatsAppIntegrationStatus } from './whatsappAdapter.ts';
 import { getAdminDb } from './firebaseAdmin.ts';
+import { readEligibleReminder } from './reminderDispatch.ts';
 
 /** A failed WhatsApp dispatch is retried on later runs until it has been attempted this many times. */
 const MAX_DISPATCH_ATTEMPTS = 3;
@@ -107,13 +108,19 @@ export async function runProductionDailyBatch(ownerId: string): Promise<Producti
 
     // At-most-once claim. A previously *failed* send may be claimed again (up to MAX_DISPATCH_ATTEMPTS);
     // a reservation stuck in "processing" is never re-sent automatically because the outcome is unknown.
-    const claimDispatch = async (idempotencyKey: string): Promise<boolean> => {
+    const claimDispatch = async (idempotencyKey: string, reminder: Reminder): Promise<boolean> => {
       return db.runTransaction(async (transaction) => {
+        const currentSettings = await transaction.get(settingsSnapshot.ref);
+        if ((currentSettings.data()?.scheduledProcessingEnabled ?? DEFAULT_SETTINGS.scheduledProcessingEnabled) !== true) return false;
+        const eligible = await readEligibleReminder(db, reminder.customerId, reminder.id, (ref) => transaction.get(ref));
+        if (eligible?.key !== idempotencyKey) return false;
         // Look up the idempotency key across old per-user and new shared-business
         // reservations so enabling shared accounts cannot resend an earlier message.
         const reservations = await transaction.get(
           db.collection('messageReservations').where('idempotencyKey', '==', idempotencyKey)
         );
+        // Multiple historical reservations have an ambiguous send outcome.
+        if (reservations.size > 1) return false;
         const existing = reservations.docs[0];
         const now = new Date().toISOString();
         if (!existing) {
@@ -130,10 +137,10 @@ export async function runProductionDailyBatch(ownerId: string): Promise<Producti
         }
         const data = existing.data() || {};
         const attemptCount = typeof data.attemptCount === 'number' ? data.attemptCount : 1;
-        if (data.status === 'failed' && attemptCount < MAX_DISPATCH_ATTEMPTS) {
+        if (data.status === 'cancelled' || (data.status === 'failed' && attemptCount < MAX_DISPATCH_ATTEMPTS)) {
           transaction.update(existing.ref, {
             status: 'processing',
-            attemptCount: attemptCount + 1,
+            attemptCount: data.status === 'cancelled' ? attemptCount : attemptCount + 1,
             startedAt: now,
           });
           claimedReservationRefs.set(idempotencyKey, existing.ref);
@@ -141,6 +148,19 @@ export async function runProductionDailyBatch(ownerId: string): Promise<Producti
         }
         return false;
       });
+    };
+
+    const authorizeDispatch = async (idempotencyKey: string, reminder: Reminder) => {
+      const [latest, eligible] = await Promise.all([
+        settingsSnapshot.ref.get(),
+        readEligibleReminder(db, reminder.customerId, reminder.id),
+      ]);
+      if ((latest.data()?.scheduledProcessingEnabled ?? DEFAULT_SETTINGS.scheduledProcessingEnabled) === true &&
+          eligible?.key === idempotencyKey) return eligible.customer;
+
+      const reservation = claimedReservationRefs.get(idempotencyKey);
+      if (reservation) await reservation.update({ status: 'cancelled', finishedAt: new Date().toISOString() });
+      return null;
     };
 
     // Persist each outcome immediately, so a crash later in the run cannot lose it.
@@ -170,18 +190,22 @@ export async function runProductionDailyBatch(ownerId: string): Promise<Producti
       settings,
       ownerId,
       claimDispatch,
+      authorizeDispatch,
+      loadDigestSettings: async () => ({ ...DEFAULT_SETTINGS, ...(await settingsSnapshot.ref.get()).data(), ownerId } as AppSettings),
       onDispatchResult: recordDispatch,
     });
 
     const reportId = `report_${hash(`${ownerId}:${reportDate}`)}`;
     const reportRef = db.collection('ownerReports').doc(reportId);
     await reportRef.set({ ...result.ownerReport, id: reportId }, { merge: true });
-    await db.collection('settings').doc('app_settings').set({
-      ...settings,
-      ownerId,
-      lastScheduledRun: result.runTimestamp,
-      updatedAt: result.runTimestamp,
-    }, { merge: true });
+    await db.runTransaction(async (transaction) => {
+      const latest = await transaction.get(settingsSnapshot.ref);
+      if (latest.exists) {
+        transaction.update(settingsSnapshot.ref, { lastScheduledRun: result.runTimestamp });
+      } else {
+        transaction.create(settingsSnapshot.ref, { ...DEFAULT_SETTINGS, ownerId, lastScheduledRun: result.runTimestamp });
+      }
+    });
 
     const audit: Omit<AuditEvent, 'id'> = {
       action: 'DAILY_BATCH_COMPLETED',

@@ -1,4 +1,4 @@
-import { app, auth } from './firebaseAuth';
+import { app } from './firebaseAuth';
 export { auth, googleProvider } from './firebaseAuth';
 import {
   getFirestore,
@@ -48,42 +48,14 @@ export enum OperationType {
   WRITE = 'write',
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData?.map(provider => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+export function handleFirestoreError(error: unknown, operationType: OperationType, _path: string | null): never {
+  if (error instanceof Error && !('code' in error)) throw error;
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' && /^[a-z-]+$/.test(error.code)
+    ? error.code : 'unknown';
+  console.error('Firestore operation failed', { operationType, code });
+  if (code === 'permission-denied') throw new Error('Database access denied. Check your account permissions.');
+  if (code === 'unavailable') throw new Error('Database unavailable. Check your connection and try again.');
+  throw new Error(`Database operation failed (${code}).`);
 }
 
 /**

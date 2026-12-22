@@ -51,6 +51,7 @@ export interface Customer {
   status: CustomerStatus;
   defaultIntervalDays?: number; // Customer specific override, e.g. 90
   lastServiceDate?: string; // YYYY-MM-DD
+  reminderServiceDate?: string; // Maintenance visit anchoring nextReminderDate
   nextReminderDate?: string; // YYYY-MM-DD
   remindersPaused?: boolean;
   isSampleData?: boolean;

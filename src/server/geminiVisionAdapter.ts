@@ -263,7 +263,7 @@ export async function scanInventoryWithGeminiVision(
     try {
       parsed = JSON.parse(text);
     } catch {
-      console.error(JSON.stringify({ severity: 'ERROR', message: 'Failed to parse Gemini Vision JSON output', rawText: text }));
+      console.error(JSON.stringify({ severity: 'ERROR', message: 'Failed to parse Gemini Vision JSON output' }));
       return {
         scanType: 'unrecognized',
         items: [],
@@ -275,13 +275,14 @@ export async function scanInventoryWithGeminiVision(
     return parseAndNormalizeVisionResponse(parsed);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(JSON.stringify({ severity: 'ERROR', message: 'Gemini Vision API generation failed', error: message }));
+    const code = /quota|429|resource_exhausted|rate limit/i.test(message) ? 'GEMINI_QUOTA' : 'GEMINI_REQUEST_FAILED';
+    console.error(JSON.stringify({ severity: 'ERROR', message: 'Gemini Vision API generation failed', code }));
 
     return {
       scanType: 'unrecognized',
       items: [],
       rawSummary: 'Unable to analyze image with Gemini Vision AI. Please check network or enter items manually.',
-      error: message,
+      error: code,
     };
   }
 }

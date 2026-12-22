@@ -1,5 +1,5 @@
 import { auth } from '../lib/firebase';
-import { isHttpProtocol, isNativeShell } from '../utils/apiUtils';
+import { isNativeShell, trustedApiOrigin } from '../utils/apiUtils';
 import {
   InventoryCategory,
   InventoryScanResult,
@@ -9,10 +9,10 @@ import {
   isInventoryCategory,
 } from '../types';
 
-const API_BASE_URL_STORAGE_KEY = 'aquaplus_api_base_url';
+const missingApiMessage = 'The trusted backend is unavailable. Android builds require VITE_API_BASE_URL set to the deployed HTTPS origin.';
 
 function canUseBackendApi(): boolean {
-  return !!getApiBaseUrl() || (typeof window !== 'undefined' && !isNativeShell() && isHttpProtocol(window.location.protocol));
+  return !!getApiBaseUrl();
 }
 
 export function isHtmlPayload(text: string): boolean {
@@ -44,12 +44,12 @@ export async function checkBackendHealth(): Promise<{ ok: boolean; message: stri
   if (!canUseBackendApi()) {
     return {
       ok: false,
-      message: 'Backend API URL is required in the Android app. Enter your deployed HTTPS backend URL and tap Save.',
+      message: missingApiMessage,
     };
   }
   const url = resolveApiUrl('/api/health');
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' });
     const parsed = await parseApiJsonResponse<{ status?: string; service?: string }>(res, url);
     if (parsed.htmlError) return { ok: false, message: parsed.htmlError };
     if (parsed.parseError) return { ok: false, message: parsed.parseError };
@@ -62,50 +62,19 @@ export async function checkBackendHealth(): Promise<{ ok: boolean; message: stri
   }
 }
 
-export function sanitizeApiBaseUrl(raw: string): string {
-  let url = raw.trim();
-  if (!url) return '';
-  // Fix mobile keyboard auto-correct issues like "http: /", "http:/", "http //"
-  url = url.replace(/^(https?):?\s*\/+/i, '$1://');
-  url = url.replace(/\s+/g, '');
-  if (!/^https?:\/\//i.test(url)) {
-    url = `http://${url}`;
-  }
-  return url.replace(/\/+$/, '');
-}
-
 export function getApiBaseUrl(): string {
-  if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem(API_BASE_URL_STORAGE_KEY);
-    if (saved) {
-      // Auto-purge malformed or obsolete local Wi-Fi IP addresses
-      if (saved.includes(' ') || saved.includes('http: /') || saved.includes('10.137.168')) {
-        localStorage.removeItem(API_BASE_URL_STORAGE_KEY);
-      } else {
-        return sanitizeApiBaseUrl(saved);
-      }
-    }
-  }
-  const envUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
-  if (envUrl) return sanitizeApiBaseUrl(envUrl);
-  return '';
-}
-
-export function setApiBaseUrl(url: string): void {
-  if (typeof window !== 'undefined') {
-    const sanitized = sanitizeApiBaseUrl(url);
-    if (sanitized) {
-      localStorage.setItem(API_BASE_URL_STORAGE_KEY, sanitized);
-    } else {
-      localStorage.removeItem(API_BASE_URL_STORAGE_KEY);
-    }
-  }
+  if (typeof window === 'undefined') return '';
+  const dev = import.meta.env?.DEV === true;
+  const configured = import.meta.env?.VITE_API_BASE_URL?.trim();
+  if (configured) return trustedApiOrigin(configured, dev) ?? '';
+  return isNativeShell() ? '' : trustedApiOrigin(window.location.origin, dev) ?? '';
 }
 
 function resolveApiUrl(path: string): string {
   const base = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return base ? `${base}${normalizedPath}` : normalizedPath;
+  if (!base) throw new Error(missingApiMessage);
+  return `${base}${normalizedPath}`;
 }
 
 export interface DailyBatchResponse {
@@ -123,13 +92,14 @@ export interface DailyBatchResponse {
 
 export async function runDailyBatch(): Promise<DailyBatchResponse> {
   if (!canUseBackendApi()) {
-    throw new Error('Backend API URL is required in the Android app. Open Settings, enter the deployed HTTPS backend URL, and save it.');
+    throw new Error(missingApiMessage);
   }
   const token = await auth.currentUser?.getIdToken();
   if (!token) throw new Error('Sign in with an authorized owner account before running the daily batch.');
   const url = resolveApiUrl('/api/scheduler/run');
   const response = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
     headers: { Authorization: `Bearer ${token}` },
   });
   const parsed = await parseApiJsonResponse<DailyBatchResponse & { error?: string }>(response, url);
@@ -160,12 +130,10 @@ export interface IntegrationStatusResponse {
 export async function fetchIntegrationStatus(): Promise<IntegrationStatusResponse> {
   // Web deployments use the same-origin API; native shells require an explicit backend URL.
   if (!canUseBackendApi()) {
-    const missingUrlMessage =
-      'Backend API URL is not configured for this Android app. Enter your deployed HTTPS backend URL below and tap Save API URL.';
     return {
-      whatsapp: { status: 'error', details: missingUrlMessage },
-      email: { status: 'error', details: missingUrlMessage },
-      gemini: { status: 'error', details: missingUrlMessage },
+      whatsapp: { status: 'error', details: missingApiMessage },
+      email: { status: 'error', details: missingApiMessage },
+      gemini: { status: 'error', details: missingApiMessage },
     };
   }
 
@@ -173,6 +141,7 @@ export async function fetchIntegrationStatus(): Promise<IntegrationStatusRespons
     const token = await auth.currentUser?.getIdToken();
     const url = resolveApiUrl('/api/integrations/status');
     const res = await fetch(url, {
+      redirect: 'error',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       signal: AbortSignal.timeout(10_000),
     });
@@ -219,7 +188,7 @@ export async function testWhatsAppIntegration(phone: string, customerName: strin
   providerMessageId?: string;
 }> {
   if (!canUseBackendApi()) {
-    return { success: false, status: 'failed', error: 'Backend API URL is required in the Android app. Save the deployed HTTPS URL in Settings before testing WhatsApp.' };
+    return { success: false, status: 'failed', error: missingApiMessage };
   }
   try {
     const token = await auth.currentUser?.getIdToken();
@@ -227,6 +196,7 @@ export async function testWhatsAppIntegration(phone: string, customerName: strin
     const url = resolveApiUrl('/api/whatsapp/test');
     const res = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ phone, customerName }),
     });
@@ -256,7 +226,7 @@ export async function sendWhatsAppReminder(
   success: boolean; status: string; providerMessageId?: string; error?: string;
 }> {
   if (!canUseBackendApi()) {
-    return { success: false, status: 'failed', error: 'Backend API URL is required in the Android app. Save the deployed HTTPS URL in Settings before sending reminders.' };
+    return { success: false, status: 'failed', error: missingApiMessage };
   }
   try {
     const token = await auth.currentUser?.getIdToken();
@@ -264,6 +234,7 @@ export async function sendWhatsAppReminder(
     const url = resolveApiUrl('/api/whatsapp/send-reminder');
     const response = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ customerId, reminderId, languageCode }),
     });
@@ -291,7 +262,7 @@ export async function testEmailIntegration(email: string): Promise<{
   error?: string;
 }> {
   if (!canUseBackendApi()) {
-    return { success: false, status: 'failed', error: 'Backend API URL is required in the Android app. Save the deployed HTTPS URL in Settings before testing email.' };
+    return { success: false, status: 'failed', error: missingApiMessage };
   }
   try {
     const token = await auth.currentUser?.getIdToken();
@@ -299,6 +270,7 @@ export async function testEmailIntegration(email: string): Promise<{
     const url = resolveApiUrl('/api/email/test');
     const res = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ email }),
     });
@@ -378,7 +350,7 @@ export async function scanInventoryImage(
 
   if (!canUseBackendApi()) {
     throw new InventoryScanError(
-      'Backend API URL is required in the Android app. Open Settings, enter the deployed HTTPS backend URL, and save it.',
+      missingApiMessage,
       'BACKEND_NOT_CONFIGURED',
       0,
       false
@@ -450,6 +422,7 @@ export async function scanInventoryImage(
   try {
     response = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,

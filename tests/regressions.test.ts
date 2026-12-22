@@ -1,11 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { evaluateReminderEligibility, generateIdempotencyKey, hasSpunFilterChanged, shouldSupersedeReminder } from '../src/utils/businessLogic.ts';
+import {
+  classifyReminderForQueue,
+  evaluateReminderEligibility,
+  generateIdempotencyKey,
+  hasSpunFilterChanged,
+  isCurrentReminderCycle,
+  shouldSupersedeReminder,
+} from '../src/utils/businessLogic.ts';
 import { runAllBusinessLogicTests } from '../src/utils/testRunner.ts';
-import { getTodayKolkata } from '../src/utils/dateUtils.ts';
-import { isHttpProtocol, isNativeShellLocation, isAllowedOrigin } from '../src/utils/apiUtils.ts';
-import { isAllowlistedOwnerEmail } from '../src/lib/constants.ts';
+import {
+  calculateNextReminderDate,
+  determineReminderStatus,
+  getDaysUntilDate,
+  getTodayKolkata,
+  normalizeDateKey,
+} from '../src/utils/dateUtils.ts';
+import { isHttpProtocol, isNativeShellLocation, isAllowedOrigin, trustedApiOrigin } from '../src/utils/apiUtils.ts';
+import { readFileSync } from 'node:fs';
+import { APP_VERSION, isAllowlistedOwnerEmail } from '../src/lib/constants.ts';
 import { executeScheduledDailyBatch } from '../src/server/schedulerAdapter.ts';
 import { parseMetaPayload, processMetaWebhook, verifyMetaChallenge, verifyMetaSignature } from '../src/server/metaWebhook.ts';
 import { getWhatsAppIntegrationStatus, sendWhatsAppTemplateMessage } from '../src/server/whatsappAdapter.ts';
@@ -44,9 +58,21 @@ import {
   normalizeVersion,
   isVersionNewer,
   formatBytes,
+  parseGitHubReleasePayload,
+  isOtaCompatible,
+  isTrustedGitHubReleaseUrl,
 } from '../src/services/releaseService.ts';
 
 const today = getTodayKolkata();
+
+test('backend configuration accepts HTTPS origins and limits debug HTTP to loopback', () => {
+  assert.equal(trustedApiOrigin('https://backend.example/'), 'https://backend.example');
+  assert.equal(trustedApiOrigin('http://127.0.0.1:3000', true), 'http://127.0.0.1:3000');
+  assert.equal(trustedApiOrigin('http://127.0.0.1:3000'), null);
+  assert.equal(trustedApiOrigin('http://backend.example', true), null);
+  assert.equal(trustedApiOrigin('https://backend.example/app'), null);
+  assert.equal(trustedApiOrigin('https://configured@backend.example'), null);
+});
 function customer(overrides: Record<string, unknown> = {}): any {
   return { id: 'c1', fullName: 'Test', primaryPhone: '9876543210', locality: 'Madurai', status: 'active', whatsappConsent: true, lastServiceDate: today, nextReminderDate: today, ownerId: 'owner', ...overrides };
 }
@@ -692,6 +718,64 @@ test('releaseService accurately parses versions, detects upgrades, and formats f
   assert.equal(formatBytes(null), 'Unknown size');
 });
 
+test('releaseService parses OTA bundle metadata, validates GitHub URLs, and enforces native compatibility', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(APP_VERSION, pkg.version, 'APP_VERSION must match package.json version for OTA version tracking');
+
+  const sha = 'a'.repeat(64);
+  const parsed = parseGitHubReleasePayload(
+    {
+      tag_name: 'v0.0.13',
+      name: 'AquaPlus Service v0.0.13',
+      published_at: '2026-12-22T10:00:00Z',
+      html_url: 'https://github.com/yuriboyka01/Aqua-Plus-App/releases/tag/v0.0.13',
+      body: '<!-- ota-min-native:0.0.12 -->',
+      assets: [
+        {
+          name: 'AquaPlus-Service-v0.0.13.apk',
+          size: 8_500_000,
+          browser_download_url: 'https://github.com/yuriboyka01/Aqua-Plus-App/releases/download/v0.0.13/AquaPlus-Service-v0.0.13.apk',
+        },
+        {
+          name: 'dist.zip',
+          size: 1_250_000,
+          digest: `sha256:${sha}`,
+          browser_download_url: 'https://github.com/yuriboyka01/Aqua-Plus-App/releases/download/v0.0.13/dist.zip',
+        },
+      ],
+    },
+    '0.0.12'
+  );
+
+  assert.equal(parsed.isUpdateAvailable, true);
+  assert.equal(parsed.isOtaSupported, true);
+  assert.equal(parsed.otaChecksum, sha);
+  assert.equal(parsed.otaMinNativeVersion, '0.0.12');
+  assert.equal(isOtaCompatible(parsed, '0.0.12'), true);
+  assert.equal(isOtaCompatible(parsed, '0.0.11'), false);
+
+  // Body fallback checksum and untrusted URL rejection
+  const fallback = parseGitHubReleasePayload(
+    {
+      tag_name: 'v0.0.13',
+      body: `<!-- ota-sha256:${'b'.repeat(64)} -->`,
+      assets: [
+        {
+          name: 'dist.zip',
+          size: 1_000_000,
+          browser_download_url: 'https://evil.example.com/dist.zip',
+        },
+      ],
+    },
+    '0.0.12'
+  );
+  assert.equal(fallback.isOtaSupported, false);
+  assert.equal(fallback.otaDownloadUrl, null);
+  assert.equal(isTrustedGitHubReleaseUrl('https://github.com/yuriboyka01/Aqua-Plus-App/releases/download/v0.0.13/dist.zip'), true);
+  assert.equal(isTrustedGitHubReleaseUrl('http://github.com/yuriboyka01/Aqua-Plus-App/releases/download/v0.0.13/dist.zip'), false);
+  assert.equal(isTrustedGitHubReleaseUrl('https://evil.example.com/dist.zip'), false);
+});
+
 test('getGeminiVisionStatus rejects placeholder API keys and recognizes valid keys', async () => {
   const { getGeminiVisionStatus } = await import('../src/server/geminiVisionAdapter.ts');
   const prevKey = process.env.GEMINI_API_KEY;
@@ -918,4 +1002,232 @@ test('visit without spun filter and no existing reminder keeps customer reminder
   assert.equal('nextReminderDate' in writes.customerUpdate, false);
   const mergedCustomer = { ...unscheduledCust, ...writes.customerUpdate };
   assert.equal(mergedCustomer.nextReminderDate, undefined);
+});
+
+test('normalizeDateKey and getDaysUntilDate handle ISO timestamps and reject malformed dates', () => {
+  assert.equal(normalizeDateKey('2026-12-22'), '2026-12-22');
+  assert.equal(normalizeDateKey('2026-12-22T09:30:00.000Z'), '2026-12-22');
+  assert.equal(normalizeDateKey('2026-02-31'), null);
+  assert.equal(normalizeDateKey('not-a-date'), null);
+  assert.equal(normalizeDateKey(''), null);
+
+  assert.equal(getDaysUntilDate('2026-12-22T00:00:00Z', '2026-12-22'), 0);
+  assert.equal(getDaysUntilDate('2027-03-05', '2026-12-22'), 73);
+  assert.equal(getDaysUntilDate('2026-12-20', '2026-12-22'), -2);
+  assert.equal(Number.isNaN(getDaysUntilDate('invalid-date', '2026-12-22')), true);
+  assert.equal(Number.isNaN(getDaysUntilDate('2026-02-31', '2026-12-22')), true);
+});
+
+test('determineReminderStatus derives date-accurate status for create/reschedule/resume', () => {
+  assert.equal(determineReminderStatus('2026-12-20', false, 'not_sent', false, '2026-12-22'), 'overdue');
+  assert.equal(determineReminderStatus('2026-12-22', false, 'not_sent', false, '2026-12-22'), 'due_today');
+  assert.equal(determineReminderStatus('2026-12-22T12:00:00Z', false, 'not_sent', false, '2026-12-22'), 'due_today');
+  assert.equal(determineReminderStatus('2027-03-05', false, 'not_sent', false, '2026-12-22'), 'upcoming');
+  assert.equal(determineReminderStatus('2026-12-20', true, 'not_sent', false, '2026-12-22'), 'paused');
+  assert.equal(determineReminderStatus('2026-12-20', false, 'sent', false, '2026-12-22'), 'sent');
+  assert.equal(determineReminderStatus('2026-12-20', false, 'failed', false, '2026-12-22'), 'failed');
+  assert.equal(determineReminderStatus('2026-12-20', false, 'not_sent', true, '2026-12-22'), 'contacted_manually');
+  assert.equal(determineReminderStatus('bad-date', false, 'not_sent', false, '2026-12-22'), 'upcoming');
+});
+
+test('classifyReminderForQueue keeps Today, badges, Queue, and scheduler aligned', () => {
+  const refToday = '2026-12-22';
+  const farFutureDate = '2027-03-05'; // 73 days away (beyond 14d window)
+
+  const farCust = customer({
+    id: 'c_far',
+    lastServiceDate: '2026-12-05',
+    reminderServiceDate: '2026-12-05',
+    nextReminderDate: farFutureDate,
+  });
+  const farRem = reminder({
+    id: 'r_far',
+    customerId: 'c_far',
+    lastServiceDate: '2026-12-05',
+    reminderDate: farFutureDate,
+    status: 'upcoming',
+  });
+  const farClass = classifyReminderForQueue(farRem, farCust, refToday);
+  assert.equal(farClass.bucket, 'upcoming');
+  assert.equal(farClass.daysUntil, 73);
+  assert.equal(farClass.isActionable, true);
+  assert.equal(farClass.isVisibleInAll, true);
+
+  // ISO timestamps match plain YYYY-MM-DD in current cycle and due_today
+  const isoCust = customer({
+    id: 'c_iso',
+    lastServiceDate: '2026-09-23',
+    reminderServiceDate: '2026-09-23',
+    nextReminderDate: refToday,
+  });
+  const isoRem = reminder({
+    id: 'r_iso',
+    customerId: 'c_iso',
+    lastServiceDate: '2026-09-23T10:00:00Z',
+    reminderDate: `${refToday}T00:00:00Z`,
+    status: 'upcoming',
+  });
+  assert.equal(isCurrentReminderCycle(isoRem, isoCust), true);
+  assert.equal(classifyReminderForQueue(isoRem, isoCust, refToday).bucket, 'due_today');
+
+  // Customer-level pause moves reminder to paused even if reminder.status is stale
+  const pausedCust = customer({
+    id: 'c_paused',
+    remindersPaused: true,
+    lastServiceDate: '2026-09-01',
+    reminderServiceDate: '2026-09-01',
+    nextReminderDate: '2026-12-01',
+  });
+  const pausedRem = reminder({
+    id: 'r_paused',
+    customerId: 'c_paused',
+    lastServiceDate: '2026-09-01',
+    reminderDate: '2026-12-01',
+    status: 'overdue',
+  });
+  assert.equal(classifyReminderForQueue(pausedRem, pausedCust, refToday).bucket, 'paused');
+
+  // Archived customer is inactive (not actionable, not in paused)
+  const archivedCust = customer({
+    id: 'c_arch',
+    status: 'archived',
+    remindersPaused: true,
+    lastServiceDate: '2026-09-01',
+    nextReminderDate: '2026-12-01',
+  });
+  const archivedRem = reminder({
+    id: 'r_arch',
+    customerId: 'c_arch',
+    lastServiceDate: '2026-09-01',
+    reminderDate: '2026-12-01',
+    status: 'overdue',
+  });
+  const archivedClass = classifyReminderForQueue(archivedRem, archivedCust, refToday);
+  assert.equal(archivedClass.bucket, 'inactive');
+  assert.equal(archivedClass.isActionable, false);
+
+  // Superseded reminder is hidden from All
+  const supClass = classifyReminderForQueue(reminder({ status: 'superseded' }), customer(), refToday);
+  assert.equal(supClass.bucket, 'superseded');
+  assert.equal(supClass.isVisibleInAll, false);
+
+  // Sent without delivery receipt stays in sent bucket (not dropped)
+  const sentCust = customer({ lastServiceDate: refToday, nextReminderDate: refToday });
+  const sentRem = reminder({ lastServiceDate: refToday, reminderDate: refToday, status: 'sent', messageStatus: 'sent' });
+  assert.equal(classifyReminderForQueue(sentRem, sentCust, refToday).bucket, 'sent');
+
+  // Failed reminder goes exclusively to failed bucket (not double-counted as due_today/overdue)
+  const failedRem = reminder({ lastServiceDate: refToday, reminderDate: refToday, status: 'failed', messageStatus: 'failed' });
+  const failedClass = classifyReminderForQueue(failedRem, sentCust, refToday);
+  assert.equal(failedClass.bucket, 'failed');
+  assert.equal(failedClass.isActionable, false);
+
+  // Non-current-cycle reminder is inactive (prevents badge vs Queue mismatch)
+  const staleRem = reminder({ lastServiceDate: '2025-01-01', reminderDate: '2025-04-01', status: 'overdue' });
+  assert.equal(classifyReminderForQueue(staleRem, sentCust, refToday).bucket, 'inactive');
+
+  // Non-current-cycle reminder stays inactive even if customer or reminder is paused
+  const stalePausedCust = customer({
+    id: 'c_stale_paused',
+    remindersPaused: true,
+    lastServiceDate: '2026-12-05',
+    reminderServiceDate: '2026-12-05',
+    nextReminderDate: '2027-03-05',
+  });
+  const stalePausedByCust = reminder({
+    id: 'r_stale_p1',
+    customerId: 'c_stale_paused',
+    lastServiceDate: '2025-01-01',
+    reminderDate: '2025-04-01',
+    status: 'overdue',
+  });
+  const stalePausedByRem = reminder({
+    id: 'r_stale_p2',
+    customerId: 'c_stale_paused',
+    lastServiceDate: '2025-01-01',
+    reminderDate: '2025-04-01',
+    status: 'paused',
+  });
+  assert.equal(classifyReminderForQueue(stalePausedByCust, stalePausedCust, refToday).bucket, 'inactive');
+  assert.equal(classifyReminderForQueue(stalePausedByRem, stalePausedCust, refToday).bucket, 'inactive');
+});
+
+test('buildCompletedServiceWrites sets date-derived reminder status instead of hardcoding upcoming', () => {
+  const pastServiceDate = '2026-01-01';
+  const pastNextReminder = calculateNextReminderDate(pastServiceDate, 90); // 2026-04-01 (in the past)
+  const overdueCust = customer({ nextReminderDate: undefined, lastServiceDate: undefined });
+  const overdueWrites = buildCompletedServiceWrites(
+    {
+      customerId: overdueCust.id,
+      customerName: overdueCust.fullName,
+      customerPhone: overdueCust.primaryPhone,
+      serviceDate: pastServiceDate,
+      serviceCategory: 'Routine Filter Change',
+      workPerformed: 'Backdated spun filter visit',
+      serviceCharge: 350,
+      partsCharge: 120,
+      totalAmount: 470,
+      paymentStatus: 'Paid',
+      recommendedIntervalDays: 90,
+      calculatedNextReminderDate: pastNextReminder,
+      nextReminderDate: pastNextReminder,
+      isDateOverridden: false,
+      ownerId: 'owner',
+    },
+    'owner',
+    overdueCust,
+    { serviceId: 'srv_overdue', reminderId: 'rem_overdue', nowIso: '2026-12-22T00:00:00Z' }
+  );
+  assert.equal(overdueWrites.newReminder?.status, determineReminderStatus(pastNextReminder, false));
+  assert.equal(overdueWrites.newReminder?.status, 'overdue');
+
+  const pausedCust = customer({ remindersPaused: true, nextReminderDate: undefined, lastServiceDate: undefined });
+  const pausedWrites = buildCompletedServiceWrites(
+    {
+      customerId: pausedCust.id,
+      customerName: pausedCust.fullName,
+      customerPhone: pausedCust.primaryPhone,
+      serviceDate: today,
+      serviceCategory: 'Routine Filter Change',
+      workPerformed: 'Spun filter visit for paused customer',
+      serviceCharge: 350,
+      partsCharge: 120,
+      totalAmount: 470,
+      paymentStatus: 'Paid',
+      recommendedIntervalDays: 90,
+      calculatedNextReminderDate: '2027-03-22',
+      nextReminderDate: '2027-03-22',
+      isDateOverridden: false,
+      ownerId: 'owner',
+    },
+    'owner',
+    pausedCust,
+    { serviceId: 'srv_paused', reminderId: 'rem_paused', nowIso: '2026-12-22T00:00:00Z' }
+  );
+  assert.equal(pausedWrites.newReminder?.status, 'paused');
+
+  const dueTodayCust = customer({ nextReminderDate: undefined, lastServiceDate: undefined });
+  const dueTodayWrites = buildCompletedServiceWrites(
+    {
+      customerId: dueTodayCust.id,
+      customerName: dueTodayCust.fullName,
+      customerPhone: dueTodayCust.primaryPhone,
+      serviceDate: today,
+      serviceCategory: 'Routine Filter Change',
+      workPerformed: 'Manual due today reminder',
+      serviceCharge: 350,
+      partsCharge: 120,
+      totalAmount: 470,
+      paymentStatus: 'Paid',
+      recommendedIntervalDays: 90,
+      calculatedNextReminderDate: '2027-03-22',
+      nextReminderDate: today,
+      isDateOverridden: true,
+      ownerId: 'owner',
+    },
+    'owner',
+    dueTodayCust,
+    { serviceId: 'srv_today', reminderId: 'rem_today', nowIso: '2026-12-22T00:00:00Z' }
+  );
+  assert.equal(dueTodayWrites.newReminder?.status, 'due_today');
 });

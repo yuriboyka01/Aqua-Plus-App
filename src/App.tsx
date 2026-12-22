@@ -1,6 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginPage } from './components/LoginPage';
+import { isNativeShell } from './utils/apiUtils';
+import { checkAndDownloadOtaUpdate, notifyOtaAppReady } from './services/otaService';
 
 const OperationsWorkspace = lazy(() => import('./OperationsWorkspace'));
 
@@ -48,5 +50,11 @@ function AuthenticatedApp() {
 }
 
 export default function App() {
+  useEffect(() => {
+    if (!isNativeShell()) return;
+    void notifyOtaAppReady();
+    void checkAndDownloadOtaUpdate({ applyImmediately: false }).catch(() => undefined);
+  }, []);
+
   return <AuthProvider><AuthenticatedApp /></AuthProvider>;
 }

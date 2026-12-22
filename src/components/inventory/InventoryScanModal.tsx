@@ -11,7 +11,7 @@ import {
 } from '../../types';
 import { compressImage, formatFileSize, CompressedImageResult } from '../../utils/imageCompressor';
 import { scanInventoryImage } from '../../services/apiService';
-import { addInventoryItem, adjustInventoryQuantity } from '../../services/dbService';
+import { generateDocId, importScannedInventory } from '../../services/dbService';
 
 interface InventoryScanModalProps {
   isOpen: boolean;
@@ -41,6 +41,8 @@ export const InventoryScanModal: React.FC<InventoryScanModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [scanResult, setScanResult] = useState<InventoryScanResult | null>(null);
   const [editableItems, setEditableItems] = useState<(ScannedItemSuggestion & { selected: boolean })[]>([]);
+  const importId = useRef<string | null>(null);
+  const importing = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -157,11 +159,12 @@ export const InventoryScanModal: React.FC<InventoryScanModalProps> = ({
           selected: true,
           action: matched ? ('increment_existing' as const) : ('add_new' as const),
           matchedItemId: matched ? matched.id : undefined,
-          unitCost: item.unitCost ?? (matched ? matched.unitCost : 100),
-          sellingPrice: item.sellingPrice ?? (matched ? matched.sellingPrice : 180),
+          unitCost: item.unitCost,
+          sellingPrice: item.sellingPrice,
         };
       });
 
+      importId.current = generateDocId('scan');
       setEditableItems(initialized);
     } catch (err: any) {
       setErrorMessage(err?.message || 'AI Vision scan failed. Please check network connection.');
@@ -191,51 +194,26 @@ export const InventoryScanModal: React.FC<InventoryScanModalProps> = ({
   };
 
   const handleConfirmImport = async () => {
+    if (importing.current || !importId.current) return;
     const selected = editableItems.filter((i) => i.selected);
     if (selected.length === 0) {
       setErrorMessage('Please select at least one item to import.');
       return;
     }
 
+    importing.current = true;
     setIsSaving(true);
     setErrorMessage(null);
 
     try {
-      for (const item of selected) {
-        if (item.action === 'increment_existing' && item.matchedItemId) {
-          // Increment stock on existing item
-          await adjustInventoryQuantity(
-            item.matchedItemId,
-            item.quantity,
-            scanResult?.scanType === 'supplier_invoice'
-              ? `Supplier Invoice ${scanResult.invoiceNumber || 'Restock'}`
-              : 'AI Camera Scan Restock',
-            ownerId
-          );
-        } else {
-          // Add as new item
-          await addInventoryItem(
-            {
-              name: item.name.trim(),
-              category: item.category,
-              quantity: Math.max(1, item.quantity),
-              lowStockThreshold: 5,
-              unitCost: item.unitCost ?? 100,
-              sellingPrice: item.sellingPrice ?? 180,
-              notes: item.notes
-                ? `${item.notes} (Scanned: ${scanResult?.scanType === 'supplier_invoice' ? 'Invoice' : 'Photo'})`
-                : undefined,
-            },
-            ownerId
-          );
-        }
-      }
+      await importScannedInventory(selected, ownerId, importId.current);
 
       onScanComplete();
       handleClose();
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to save scanned items to inventory.');
     } finally {
+      importing.current = false;
       setIsSaving(false);
     }
   };
@@ -478,16 +456,16 @@ export const InventoryScanModal: React.FC<InventoryScanModalProps> = ({
                       </label>
                     </div>
 
-                    <div className="field-row">
+                    {item.action === 'add_new' && <div className="field-row">
                       <label className="field">
                         <span className="field-label">Unit cost (₹)</span>
                         <input
                           type="number"
                           min="0"
-                          step="1"
-                          value={item.unitCost ?? 0}
+                          step="0.01"
+                          value={item.unitCost ?? ''}
                           onChange={(e) =>
-                            updateItemField(idx, 'unitCost', Math.max(0, parseFloat(e.target.value) || 0))
+                            updateItemField(idx, 'unitCost', e.target.value === '' ? undefined : e.target.valueAsNumber)
                           }
                         />
                       </label>
@@ -497,14 +475,14 @@ export const InventoryScanModal: React.FC<InventoryScanModalProps> = ({
                         <input
                           type="number"
                           min="0"
-                          step="1"
-                          value={item.sellingPrice ?? 0}
+                          step="0.01"
+                          value={item.sellingPrice ?? ''}
                           onChange={(e) =>
-                            updateItemField(idx, 'sellingPrice', Math.max(0, parseFloat(e.target.value) || 0))
+                            updateItemField(idx, 'sellingPrice', e.target.value === '' ? undefined : e.target.valueAsNumber)
                           }
                         />
                       </label>
-                    </div>
+                    </div>}
 
                     {item.action === 'increment_existing' && (
                       <label className="field">
