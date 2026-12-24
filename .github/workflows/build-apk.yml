@@ -87,7 +87,11 @@ jobs:
           PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.create_release == true }}
         run: |
           if [ "$PUBLISH_RELEASE" = "true" ]; then
-            node --import tsx --input-type=module -e 'import { trustedApiOrigin } from "./src/utils/apiUtils.ts"; if (!trustedApiOrigin(process.env.VITE_API_BASE_URL)) { console.error("A trusted HTTPS backend origin is required to publish an APK."); process.exit(1); }'
+            if [ -n "${VITE_API_BASE_URL:-}" ]; then
+              node --import tsx --input-type=module -e 'import { trustedApiOrigin } from "./src/utils/apiUtils.ts"; if (!trustedApiOrigin(process.env.VITE_API_BASE_URL)) { console.error("VITE_API_BASE_URL must be a trusted HTTPS backend origin when provided."); process.exit(1); }'
+            else
+              echo '::warning::VITE_API_BASE_URL is not configured; publishing APK/OTA in Firebase-only mode (backend-only features unavailable).'
+            fi
           fi
           npm run build
 
@@ -197,7 +201,7 @@ jobs:
               exit 1
             fi
             certificates=$("$APK_SIGNER" verify --print-certs "$APK_SRC")
-            actual=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$certificates" | tr 'A-F' 'a-f')
+            actual=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer:) certificate SHA-256 digest: //p' <<< "$certificates" | tr 'A-F' 'a-f' | sort -u)
             expected=$(printf '%s' "$EXPECTED_SIGNER" | tr -d ':' | tr 'A-F' 'a-f')
             if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$actual" != "$expected" ]]; then
               echo '::error::Release APK signer does not match the configured production certificate.'
